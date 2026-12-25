@@ -9,3 +9,10 @@ __pycache__/
 .venv-catalyst/
 supabase/.temp/
 *.py[cod]
+.env
+backend/.venv/
+backend/data/
+backtest_service/venv/
+backtest_service/.venv/
+.venv/
+.vercel

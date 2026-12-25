@@ -50,7 +50,7 @@ export interface Stock {
   high52: number
   low52: number
 }
-export type Outcome = 'Target Hit' | 'Stop Loss' | 'Time Exit' | 'Signal Exit' | 'End of Data' | 'Signal Exit' | 'End of Data'
+export type Outcome = 'Target Hit' | 'Stop Loss' | 'Time Exit' | 'Signal Exit' | 'End of Data'
 export interface Trade {
   id: string
   symbol: string
@@ -68,6 +68,9 @@ export interface Trade {
   outcome: Outcome
   holdDays: number
   rulesAtEntry: string[]
+  /** Set for real backtests only: the stock's actual closing prices while the trade was open. */
+  pricePath?: { date: string; close: number }[]
+  winProbability?: number | null
 }
 
 const R = (

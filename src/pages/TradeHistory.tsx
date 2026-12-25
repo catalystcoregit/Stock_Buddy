@@ -24,7 +24,7 @@ export default function TradeHistory() {
       (strat === 'All' || t.strategyId === strat) && (sym === 'All' || t.symbol === sym) && (!from || t.entryDate >= from) && (!to || t.exitDate <= to) &&
       (!q.trim() || (t.id + t.symbol + t.strategy).toLowerCase().includes(q.toLowerCase())))
     const k = sort.key as keyof Trade
-    return [...r].sort((a, b) => (a[k] > b[k] ? 1 : a[k] < b[k] ? -1 : 0) * sort.dir)
+    return [...r].sort((a, b) => (a[k]! > b[k]! ? 1 : a[k]! < b[k]! ? -1 : 0) * sort.dir)
   }, [tab, q, strat, sym, from, to, sort])
   const pageSize = 12, pages = Math.max(1, Math.ceil(rows.length / pageSize))
   const net = rows.reduce((a, t) => a + t.pnl, 0)

@@ -1,0 +1,224 @@
+import json
+import re
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+import database
+import main
+from config import load_settings
+from conftest import DEMO, random_walk
+from services.twelvedata_client import TwelveDataClient
+from test_services import groq, llm
+
+PDF = (DEMO / "demo_rsi_bollinger_pullback.pdf").read_bytes()
+QUOTE = "The signal-day close must be above the 200-day simple moving average."
+EXTRACTED = [
+    llm(original_text="14-day RSI is below 30", value=45),
+    llm(rule_type="filter", metric="close", period=None, value=None, operator=">", compare_metric="sma", compare_period=50, original_text=QUOTE),
+    llm(rule_type="stop_loss", metric="stop_loss_pct", period=None, value=4, price_basis="close", original_text="closing price reaches 4 percent below"),
+    llm(rule_type="target", metric="target_pct", period=None, value=6, price_basis="close", original_text="closing price reaches 6 percent above"),
+    llm(rule_type="exit", metric="max_holding_days", period=None, value=10, original_text="10th trading session"),
+    llm(rule_type="exit", metric="conflict_resolution", period=None, value=0, original_text="use the stop-loss rule first"),
+]
+
+
+def market_handler(req):
+    if req.url.path == "/symbol_search":
+        return httpx.Response(200, json={"data": [{"symbol": "TCS", "instrument_name": "Tata Consultancy", "exchange": "NSE", "currency": "INR"}]})
+    if req.url.path == "/quote":
+        return httpx.Response(200, json={"symbol": "TCS", "close": "4100.5", "previous_close": "4000", "currency": "INR", "is_market_open": False})
+    df = random_walk()
+    df = df[(df["date"] >= req.url.params["start_date"]) & (df["date"] < req.url.params["end_date"])]
+    return httpx.Response(200, json={"meta": {"currency": "INR", "exchange_timezone": "Asia/Kolkata"}, "values": [{**r, "datetime": r["date"]} for r in df.to_dict("records")]})
+
+
+@pytest.fixture
+def client(settings, monkeypatch):
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    td = TwelveDataClient(settings, httpx.Client(transport=httpx.MockTransport(market_handler)))
+    main.app.dependency_overrides[main.get_market] = lambda: td
+    monkeypatch.setattr(main, "extract_rules", lambda pages, s: main_extract(pages, s))
+    yield TestClient(main.app)
+    main.app.dependency_overrides.clear()
+
+
+from services.groq_extractor import extract_rules as main_extract_real  # noqa: E402
+
+
+def main_extract(pages, s):
+    return main_extract_real(pages, s, groq(*EXTRACTED)[0])
+
+
+def upload(client, **data):
+    return client.post("/api/strategies", files={"file": ("demo.pdf", PDF)}, data={"name": "Pullback", "category": "Mean Reversion", **data})
+
+
+def confirmed(client):
+    sid = upload(client).json()["strategy"]["id"]
+    rules = client.post(f"/api/strategies/{sid}/extract").json()["rules"]
+    assert client.put(f"/api/strategies/{sid}/rules", json={"rules": rules, "confirm": True}).status_code == 200
+    return sid
+
+
+def body(sid, **kw):
+    return {"strategyId": sid, "symbol": "TCS", "exchange": "NSE", "start": "2024-01-01", "end": "2025-05-01", **kw}
+
+
+def test_upload_review_confirm_backtest(client):
+    assert client.post("/api/strategies/validate", files={"file": ("demo.pdf", PDF)}).json()["pageCount"] == 1
+    r = upload(client)
+    assert r.status_code == 201 and r.json()["strategy"]["status"] == "uploaded"
+    sid = r.json()["strategy"]["id"]
+    assert client.post("/api/backtests", json=body(sid)).json()["error"]["code"] == "NOT_CONFIRMED"
+    got = client.post(f"/api/strategies/{sid}/extract").json()
+    assert len(got["rules"]) == 6 and got["pageCount"] == 1
+    assert client.get("/api/strategies/confirmed").json()["strategies"] == []
+    rules = got["rules"]
+    rules[1]["original_text"] = "tampered"
+    saved = client.put(f"/api/strategies/{sid}/rules", json={"rules": rules, "confirm": True}).json()
+    assert saved["confirmed"] and saved["rules"][1]["original_text"] == QUOTE
+    [c] = client.get("/api/strategies/confirmed").json()["strategies"]
+    assert c["params"] == {"targetPct": 6, "stopLossPct": 4, "maxHoldingDays": 10, "conflictResolution": "stop_first", "exitBasis": "close"} and c["rule_count"] == 6
+
+    bt = client.post("/api/backtests", json=body(sid)).json()
+    assert (bt["params"]["targetPct"], bt["params"]["stopPct"], bt["params"]["maxHoldDays"], bt["params"]["exitBasis"]) == (6, 4, 10, "close")
+    assert bt["trades"] and bt["ml"]["available"] and bt["metrics"]["accuracy"] == bt["ml"]["accuracy"] and bt["jobId"]
+    assert bt["data"]["firstBar"] >= "2024-01-01" and bt["data"]["warmupBars"] > 250
+    assert len(bt["equity"]) == len(bt["drawdown"]) == len(bt["prices"]) == bt["data"]["bars"]
+    assert sum(t["pnl"] for t in bt["trades"]) == pytest.approx(bt["metrics"]["netPnl"], abs=0.5)
+    [h] = client.get("/api/backtests").json()["backtests"]
+    assert h["strategyName"] == "Pullback" and client.get(f"/api/backtests/{h['id']}").json()["backtest"]["trades"] == bt["trades"]
+    assert client.post("/api/backtests", json=body(sid, targetPct=9)).json()["params"]["targetPct"] == 9
+
+
+def test_list_controls_duplicate_edit_delete(client):
+    sid = confirmed(client)
+    copy = client.post(f"/api/strategies/{sid}/duplicate").json()["strategy"]
+    assert copy["status"] == "confirmed" and copy["rule_count"] == 6
+    upload(client, name="Another", category="Momentum")
+    names = lambda q: [s["name"] for s in client.get(f"/api/strategies?{q}").json()["strategies"]]  # noqa: E731
+    assert len(names("")) == 3 and names("search=another") == ["Another"] and names("search=DEMO.pdf&status=draft") == ["Another"]
+    assert names("status=confirmed&sort=name") == ["Pullback", "Pullback (copy)"] and names("category=Momentum") == ["Another"]
+    client.patch(f"/api/strategies/{sid}", json={"name": "Renamed", "category": "Hybrid"})
+    assert names("")[0] == "Renamed"
+    assert client.delete(f"/api/strategies/{sid}").json() == {"ok": True}
+    # the copy still has its file
+    assert client.post(f"/api/strategies/{copy['id']}/extract").status_code == 200
+    assert client.get(f"/api/strategies/{sid}").status_code == 404
+
+
+def test_draft_and_review_gate(client):
+    sid = upload(client).json()["strategy"]["id"]
+    rules = client.post(f"/api/strategies/{sid}/extract").json()["rules"]
+    assert client.put(f"/api/strategies/{sid}/rules", json={"rules": rules, "confirm": False}).json()["status"] == "uploaded"
+    rules[0]["value"] = None
+    assert client.put(f"/api/strategies/{sid}/rules", json={"rules": rules, "confirm": True}).json()["error"]["code"] == "NEEDS_REVIEW"
+    assert client.put(f"/api/strategies/{sid}/rules", json={"rules": rules, "confirm": False}).json()["status"] == "needs_review"
+
+
+def test_stocks_and_errors(client):
+    assert client.get("/api/stocks/search?q=tcs").json()["results"][0]["symbol"] == "TCS"
+    assert client.get("/api/stocks/live/TCS?exchange=NSE").json()["price"] == 4100.5
+    bad = client.post("/api/backtests", json=body("x", start="2025-01-01", end="2024-01-01"))
+    assert bad.status_code == 400 and "before" in bad.json()["error"]["message"]
+    assert client.post("/api/strategies", files={"file": ("a.exe", b"MZ")}, data={"name": "x"}).json()["error"]["code"] == "UNSUPPORTED_TYPE"
+
+
+def test_cors_covers_errors(client):
+    ok = {"Origin": "http://localhost:3000"}
+    assert client.get("/api/strategies/nope", headers=ok).headers["access-control-allow-origin"] == "http://localhost:3000"
+    assert "access-control-allow-origin" not in client.get("/api/health", headers={"Origin": "https://evil.example"}).headers
+
+
+# ---- Supabase, against a small in-memory imitation of PostgREST, Auth and Storage
+class FakeSupabase:
+    def __init__(self):
+        self.tables, self.files, self.log, self.n = {}, {}, [], 0
+
+    def __call__(self, req):
+        path, service = req.url.path, req.headers["authorization"] == "Bearer sb_secret_1"
+        self.log.append((req.method, path, service))
+        if path == "/auth/v1/user":
+            good = req.headers["authorization"] == "Bearer user-token"
+            return httpx.Response(200 if good else 401, json={"id": "u1"} if good else {})
+        if path.startswith("/storage"):
+            if req.method == "POST":
+                self.files[path.split("strategy-pdfs/")[1]] = req.content
+            elif req.method == "GET":
+                return httpx.Response(200, content=self.files[path.split("strategy-pdfs/")[1]])
+            else:
+                for p in json.loads(req.content)["prefixes"]:
+                    self.files.pop(p)
+            return httpx.Response(200, json={})
+        name = path.rsplit("/", 1)[1]
+        rows, q = self.tables.setdefault(name, []), dict(req.url.params)
+
+        def match(r):
+            for k, v in q.items():
+                if k in ("select", "order", "limit"):
+                    continue
+                op, _, value = v.partition(".")
+                if not (str(r.get(k)) == value if op == "eq" else str(r.get(k)) in value.strip("()").split(",")):
+                    return False
+            return True
+        if req.method == "POST":
+            assert name != "stocks" or service
+            data = json.loads(req.content)
+            out = []
+            for d in data if isinstance(data, list) else [data]:
+                self.n += 1
+                out.append({"id": f"00000000-0000-0000-0000-{self.n:012d}", "created_at": "2026-01-01", "updated_at": f"2026-01-01T{self.n:06d}", **d})
+            rows.extend(out)
+            return httpx.Response(201, json=out)
+        found = [r for r in rows if match(r)]
+        if req.method == "PATCH":
+            for r in found:
+                r.update(json.loads(req.content))
+        if req.method == "DELETE":
+            self.tables[name] = [r for r in rows if r not in found]
+        if "extracted_rules(" in q.get("select", ""):
+            found = [{**r, "extracted_rules": [x for x in self.tables.get("extracted_rules", []) if x["strategy_id"] == r["id"]]} for r in found]
+        return httpx.Response(200, json=found)
+
+
+@pytest.fixture
+def supa(client, monkeypatch, tmp_path):
+    s = load_settings({"SUPABASE_URL": "https://x.supabase.co", "SUPABASE_KEY": "sb_secret_1", "NEXT_PUBLIC_SUPABASE_ANON_KEY": "sb_publishable_1", "GROQ_API_KEY": "test"})
+    fake = FakeSupabase()
+    monkeypatch.setattr(main, "get_settings", lambda: s)
+    monkeypatch.setattr(database, "_http", httpx.Client(transport=httpx.MockTransport(fake)))
+    database._users.clear()
+    client.headers["Authorization"] = "Bearer user-token"
+    return client, fake
+
+
+def test_supabase_needs_a_valid_login(supa):
+    client, _ = supa
+    assert client.get("/api/strategies", headers={"Authorization": "Bearer nope"}).status_code == 401
+    client.headers.pop("Authorization")
+    assert client.get("/api/strategies").json()["error"]["code"] == "UNAUTHENTICATED"
+
+
+def test_supabase_full_flow_acts_as_the_user(supa):
+    client, fake = supa
+    sid = confirmed(client)
+    assert list(fake.files) == [f"u1/{sid}/demo.pdf"] and all(r["user_id"] == "u1" for r in fake.tables["extracted_rules"])
+    bt = client.post("/api/backtests", json=body(sid)).json()
+    assert bt["jobId"] and len(fake.tables["backtest_trades"]) == len(bt["trades"]) and fake.tables["backtest_jobs"][0]["status"] == "COMPLETED"
+    # the service key is used for one thing only: adding the shared stock row
+    assert {(m, p) for m, p, service in fake.log if service} == {("POST", "/rest/v1/stocks")}
+    client.delete(f"/api/strategies/{sid}")
+    assert fake.files == {} and fake.tables["strategies"] == []
+
+
+def test_supabase_rows_match_the_real_schema(supa):
+    """Every column that is written exists in the project's migration."""
+    client, fake = supa
+    client.post("/api/backtests", json=body(confirmed(client)))
+    sql = (DEMO.parents[1] / "supabase/migrations/0001_init.sql").read_text("utf-8")
+    for table in ("strategies", "extracted_rules", "stocks", "backtest_jobs", "backtest_trades", "backtest_results"):
+        ddl = re.search(rf"create table public\.{table} \((.*?)\n\);", sql, re.S).group(1)
+        columns = set(re.findall(r"^\s{2}(\w+)\s", ddl, re.M))
+        assert fake.tables[table] and set().union(*fake.tables[table]) - columns <= ({"created_at", "updated_at", "id"}), table

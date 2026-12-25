@@ -10,12 +10,15 @@ interface Auth {
   resetPassword: (email: string) => Promise<string | null>
   updatePassword: (password: string) => Promise<string | null>
 }
+/** Development only: without Supabase keys the backend stores everything in a local SQLite file and there is no login. */
+export const localMode = !supabaseConfigured && import.meta.env.DEV
+const localSession = { access_token: '', user: { id: 'local', user_metadata: { full_name: 'Local user' } } } as unknown as Session
 const Ctx = createContext<Auth>(null as unknown as Auth)
 export const useAuth = () => useContext(Ctx)
 const origin = () => (import.meta.env.NEXT_PUBLIC_APP_URL || window.location.origin).replace(/\/$/, '')
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<Session | null>(null)
+  const [session, setSession] = useState<Session | null>(localMode ? localSession : null)
   const [loading, setLoading] = useState(supabaseConfigured)
   const [recovery, setRecovery] = useState(false)
   useEffect(() => {
@@ -31,7 +34,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const { data, error } = await supabase!.auth.signUp({ email, password, options: { data: { full_name: name }, emailRedirectTo: origin() + '/' } })
       return { error: error?.message ?? null, needsConfirmation: !error && !data.session }
     },
-    signOut: async () => { await supabase!.auth.signOut() },
+    signOut: async () => { await supabase?.auth.signOut() },
     resetPassword: async email => (await supabase!.auth.resetPasswordForEmail(email, { redirectTo: origin() + '/' })).error?.message ?? null,
     updatePassword: async password => { const { error } = await supabase!.auth.updateUser({ password }); if (!error) setRecovery(false); return error?.message ?? null },
   }

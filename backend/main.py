@@ -1,0 +1,356 @@
+"""Quantora Strategy Lab API.   python -m uvicorn main:app --reload --port 8000"""
+from __future__ import annotations
+
+import logging
+import uuid
+from datetime import date, timedelta
+from functools import lru_cache
+from typing import Annotated, Any, Literal, Optional
+
+from fastapi import Depends, FastAPI, File, Form, Header, Path, Query, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
+
+from config import ApiError, get_settings
+from database import Repository, SqliteRepository, SupabaseRepository, safe_name, verify_user
+from models import BacktestRequest, Category, Rule, SaveRules, StrategyPatch
+from services.backtest_engine import Params, build_signals, run_backtest, to_bars
+from services.documents import MAX_BYTES, MIME, parse_document, tagged_pages, validation_report
+from services.groq_extractor import extract_rules
+from services.ml_model import score_trades
+from services.rules import confirmation_problems, normalize_all, strategy_params
+from services.twelvedata_client import TwelveDataClient
+
+log = logging.getLogger("quantora")
+app = FastAPI(title="Quantora Strategy Lab API", version="1.0.0")
+
+WARMUP_DAYS = 380        # calendar days, a little over 250 trading days: enough for a 200-day average on day one
+ML_HISTORY_DAYS = 1100   # about three more years, used only to train the ML model
+
+
+# ---------------------------------------------------------------- errors and CORS
+def _error(status: int, code: str, message: str, details: Any = None) -> JSONResponse:
+    return JSONResponse({"error": {"code": code, "message": message, "details": details}}, status_code=status)
+
+
+@app.exception_handler(ApiError)
+def _api_error(_: Request, exc: ApiError) -> JSONResponse:
+    return _error(exc.status, exc.code, exc.message, exc.details)
+
+
+@app.exception_handler(HTTPException)
+def _http_error(_: Request, exc: HTTPException) -> JSONResponse:
+    return _error(exc.status_code, "HTTP_ERROR", str(exc.detail))
+
+
+@app.exception_handler(RequestValidationError)
+def _validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+    first = exc.errors()[0]
+    field = ".".join(str(p) for p in first["loc"] if p not in ("body", "query", "path"))
+    message = first["msg"].removeprefix("Value error, ")
+    return _error(400, "VALIDATION", f"{field}: {message}" if field else message)
+
+
+@app.middleware("http")
+async def _catch_all(request: Request, call_next: Any) -> Any:
+    try:  # inside the CORS layer, so the browser can read the error
+        return await call_next(request)
+    except Exception:
+        log.exception("Unhandled error on %s %s", request.method, request.url.path)
+        return _error(500, "INTERNAL", "Something went wrong on the server. The details are in the server window.")
+
+
+app.add_middleware(CORSMiddleware, allow_origins=list(get_settings().cors_origins), allow_methods=["*"], allow_headers=["Authorization", "Content-Type"])
+
+
+# ---------------------------------------------------------------- dependencies
+def get_repo(authorization: Annotated[Optional[str], Header()] = None) -> Repository:
+    settings = get_settings()
+    if not settings.use_supabase:
+        return SqliteRepository(settings.data_dir)
+    scheme, _, token = (authorization or "").partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise ApiError(401, "UNAUTHENTICATED", "Sign in to continue.")
+    return SupabaseRepository(settings, verify_user(settings, token.strip()), token.strip())
+
+
+@lru_cache(maxsize=1)
+def get_market() -> TwelveDataClient:
+    return TwelveDataClient(get_settings())
+
+
+Repo = Annotated[Repository, Depends(get_repo)]
+Market = Annotated[TwelveDataClient, Depends(get_market)]
+
+
+def _strategy(repo: Repository, sid: str) -> dict[str, Any]:
+    try:
+        uuid.UUID(sid)
+    except ValueError as exc:
+        raise ApiError(400, "BAD_ID", "Invalid strategy id.") from exc
+    found = repo.get_strategy(sid)
+    if not found:
+        raise ApiError(404, "NOT_FOUND", "Strategy not found.")
+    return found
+
+
+def _rules(row: dict[str, Any]) -> list[Rule]:
+    """Saved rules. A rule written by an older version with an unknown metric is treated as unsupported."""
+    out = []
+    for r in row.get("extracted_rules") or []:
+        try:
+            out.append(Rule.model_validate(r))
+        except ValueError:
+            out.append(Rule(rule_type=r["rule_type"], metric="unsupported", original_text=r.get("original_text") or "(unknown rule)", ambiguous=True))
+    return out
+
+
+def _summary(row: dict[str, Any]) -> dict[str, Any]:
+    rules = _rules(row)
+    return {**{k: v for k, v in row.items() if k != "extracted_rules"}, "rule_count": len(rules), "params": strategy_params(rules)}
+
+
+def _read(file: UploadFile) -> bytes:
+    return file.file.read(MAX_BYTES + 1)
+
+
+# ---------------------------------------------------------------- health
+@app.get("/api/health")
+def health() -> dict[str, Any]:
+    s = get_settings()
+    return {"ok": True, "database": "supabase" if s.use_supabase else "sqlite", "services": {
+        "groq": {"configured": bool(s.groq_key), "model": s.groq_model},
+        "marketData": {"configured": bool(s.twelvedata_key), "provider": "Twelve Data"},
+        "deltaExchange": {"configured": bool(s.delta_key and s.delta_secret)},
+        "backtestHistory": {"configured": not s.use_supabase or bool(s.supabase_service_key)},
+    }}
+
+
+# ---------------------------------------------------------------- module 1: upload and extract
+@app.post("/api/strategies/validate")
+def validate_file(_: Repo, file: Annotated[UploadFile, File()]) -> dict[str, Any]:
+    """Real checks for the "PDF validation" card. Stores nothing."""
+    return validation_report(parse_document(file.filename or "", _read(file)))
+
+
+@app.post("/api/strategies", status_code=201)
+def upload_strategy(repo: Repo, file: Annotated[UploadFile, File()], name: Annotated[str, Form(max_length=160)],
+                    category: Annotated[Category, Form()] = "Hybrid", description: Annotated[str, Form(max_length=2000)] = "") -> dict[str, Any]:
+    if not name.strip():
+        raise ApiError(400, "VALIDATION", "Give the strategy a name.")
+    data, filename = _read(file), file.filename or ""
+    doc = parse_document(filename, data)
+    if doc.problem:
+        raise doc.problem
+    row = repo.create_strategy({"name": name.strip(), "description": description.strip(), "category": category, "pdf_filename": filename[-200:],
+                                "pdf_size_bytes": len(data), "page_count": doc.page_count, "status": "uploaded"})
+    path = f"{repo.user_id}/{row['id']}/{safe_name(filename)}"
+    try:
+        repo.put_file(path, data, MIME[doc.kind])
+        row = repo.update_strategy(row["id"], {"pdf_path": path}) or row
+    except ApiError:
+        repo.delete_strategy(row["id"])
+        raise
+    return {"strategy": _summary(row), "validation": validation_report(doc)}
+
+
+@app.post("/api/strategies/{sid}/extract")
+def extract(repo: Repo, sid: str) -> dict[str, Any]:
+    row = _strategy(repo, sid)
+    if not row.get("pdf_path"):
+        raise ApiError(400, "NO_FILE", "This strategy has no stored file.")
+    settings = get_settings()
+    repo.update_strategy(sid, {"status": "extracting", "extraction_error": None})
+    try:
+        doc = parse_document(row["pdf_path"].rsplit("/", 1)[-1], repo.get_file(row["pdf_path"]))
+        if doc.problem:
+            raise doc.problem
+        rules, warnings = extract_rules(tagged_pages(doc), settings)
+        saved = repo.replace_rules(sid, rules, confirmed=False)
+    except Exception as exc:
+        message = exc.message if isinstance(exc, ApiError) else "Extraction failed."
+        repo.update_strategy(sid, {"status": "failed", "extraction_error": message})
+        raise
+    repo.update_strategy(sid, {"status": "needs_review", "page_count": doc.page_count, "extraction_model": settings.groq_model})
+    return {"rules": saved, "pageCount": doc.page_count, "warnings": doc.warnings + warnings, "model": settings.groq_model, "validation": validation_report(doc)}
+
+
+@app.put("/api/strategies/{sid}/rules")
+def save_rules(repo: Repo, sid: str, body: SaveRules) -> dict[str, Any]:
+    row = _strategy(repo, sid)
+    quotes = {r["id"]: r for r in row["extracted_rules"]}
+    for rule in body.rules:  # the quote from the document can never be rewritten by the browser
+        if rule.id in quotes:
+            rule.original_text, rule.source_page = quotes[rule.id]["original_text"], quotes[rule.id]["source_page"]
+    rules = normalize_all(body.rules)
+    if body.confirm and (problems := confirmation_problems(rules)):
+        raise ApiError(422, "NEEDS_REVIEW", problems[0], {"problems": problems})
+    saved = repo.replace_rules(sid, rules, body.confirm)
+    flagged = not rules or any(r.ambiguous and not r.user_acknowledged for r in rules)
+    # "uploaded" is shown as "Draft": nothing left to review, but not confirmed either
+    status = "confirmed" if body.confirm else "needs_review" if flagged else "uploaded"
+    repo.update_strategy(sid, {"status": status, "extraction_error": None})
+    return {"rules": saved, "confirmed": body.confirm, "status": status}
+
+
+# ---------------------------------------------------------------- module 2: my strategies
+SORTS: dict[str, tuple[str, bool]] = {"modified": ("updated_at", True), "newest": ("created_at", True), "oldest": ("created_at", False), "name": ("name", False)}
+
+
+@app.get("/api/strategies")
+def list_strategies(repo: Repo, search: Annotated[str, Query(max_length=160)] = "", status: Literal["all", "confirmed", "needs_review", "draft", "failed"] = "all",
+                    category: Optional[Category] = None, sort: Literal["modified", "newest", "oldest", "name"] = "modified") -> dict[str, Any]:
+    wanted = {"draft": ("uploaded", "extracting")}.get(status, (status,))
+    rows = [r for r in repo.list_strategies()
+            if (status == "all" or r["status"] in wanted) and (category is None or r["category"] == category)
+            and search.strip().lower() in f"{r['name']} {r.get('pdf_filename') or ''}".lower()]
+    key, descending = SORTS[sort]
+    rows.sort(key=lambda r: str(r[key]).lower(), reverse=descending)
+    return {"strategies": [_summary(r) for r in rows]}
+
+
+@app.get("/api/strategies/confirmed")
+def confirmed_strategies(repo: Repo) -> dict[str, Any]:
+    """The only source of the Backtesting dropdown. `params` auto-fills target, stop-loss, holding period and conflict rule."""
+    rows = [_summary(r) for r in repo.list_strategies() if r["status"] == "confirmed"]
+    return {"strategies": [{k: r[k] for k in ("id", "name", "category", "pdf_filename", "rule_count", "params")} for r in rows]}
+
+
+@app.get("/api/strategies/{sid}")
+def get_strategy(repo: Repo, sid: str) -> dict[str, Any]:
+    row = _strategy(repo, sid)
+    return {"strategy": {**_summary(row), "extracted_rules": row["extracted_rules"]}}
+
+
+@app.patch("/api/strategies/{sid}")
+def patch_strategy(repo: Repo, sid: str, body: StrategyPatch) -> dict[str, Any]:
+    row = _strategy(repo, sid)
+    patch = body.model_dump(exclude_none=True)
+    return {"strategy": _summary((repo.update_strategy(sid, patch) if patch else row) or row)}
+
+
+@app.post("/api/strategies/{sid}/duplicate", status_code=201)
+def duplicate_strategy(repo: Repo, sid: str) -> dict[str, Any]:
+    row = _strategy(repo, sid)
+    status = row["status"] if row["status"] in ("confirmed", "needs_review") else "uploaded"
+    keep = ("description", "category", "pdf_path", "pdf_filename", "pdf_size_bytes", "page_count", "extraction_model")
+    copy = repo.create_strategy({**{k: row.get(k) for k in keep}, "name": f"{row['name'][:153]} (copy)", "status": status})
+    try:
+        repo.replace_rules(copy["id"], _rules(row), status == "confirmed")
+    except Exception:
+        repo.delete_strategy(copy["id"])
+        raise
+    return {"strategy": _summary(_strategy(repo, copy["id"]))}
+
+
+@app.delete("/api/strategies/{sid}")
+def delete_strategy(repo: Repo, sid: str) -> dict[str, bool]:
+    row = _strategy(repo, sid)
+    repo.delete_strategy(sid)
+    if row.get("pdf_path"):
+        try:
+            repo.delete_file(row["pdf_path"])
+        except ApiError as exc:  # the strategy is gone; an orphaned file is not worth failing for
+            log.warning("Could not remove the stored file of %s: %s", sid, exc.message)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- stocks
+Symbol = Annotated[str, Path(pattern=r"^[A-Za-z0-9.&_-]{1,30}$")]
+
+
+@app.get("/api/stocks/search")
+def search_stocks(_: Repo, market: Market, q: Annotated[str, Query(max_length=40)] = "") -> dict[str, Any]:
+    return {"results": market.search(q.strip()) if q.strip() else [], "source": "Twelve Data"}
+
+
+@app.get("/api/stocks/live/{symbol}")
+def live_price(_: Repo, market: Market, symbol: Symbol, exchange: Annotated[Optional[str], Query(pattern=r"^[A-Za-z0-9 ._-]{1,30}$")] = None) -> dict[str, Any]:
+    return market.live(symbol.upper(), exchange)
+
+
+# ---------------------------------------------------------------- module 3: backtesting
+@app.post("/api/backtests")
+def create_backtest(repo: Repo, market: Market, req: BacktestRequest) -> dict[str, Any]:
+    row = _strategy(repo, req.strategy_id)
+    if row["status"] != "confirmed":
+        raise ApiError(409, "NOT_CONFIRMED", "Confirm this strategy's rules before backtesting it.")
+    rules, saved = _rules(row), strategy_params(_rules(row))
+    target = req.target_pct if req.target_pct is not None else saved["targetPct"]
+    stop = req.stop_pct if req.stop_pct is not None else saved["stopLossPct"]
+    if target is None or stop is None:
+        raise ApiError(400, "MISSING_EXITS", "Enter a target and a stop-loss. This strategy does not define them.")
+    hold = req.max_hold_days if req.max_hold_days is not None else saved["maxHoldingDays"]
+    end = min(req.end, date.today())
+    p = Params(
+        start=req.start.isoformat(), end=end.isoformat(), initial_capital=req.initial_capital, position_pct=req.position_pct, target_pct=target, stop_pct=stop,
+        max_hold=hold or None, commission_pct=req.commission_pct, slippage_pct=req.slippage_pct,
+        ambiguous_bar=req.ambiguous_bar or ("target" if saved["conflictResolution"] == "target_first" else "stop"), exit_basis=saved["exitBasis"],
+    )
+    symbol = req.symbol.upper()
+    df, info = market.daily(symbol, req.exchange, req.start - timedelta(days=WARMUP_DAYS + ML_HISTORY_DAYS), end)
+    inside = df[df["date"] >= p.start]
+    if len(inside) < 2:
+        raise ApiError(404, "NO_DATA", f"There is not enough price history for {req.exchange}:{symbol} in this period.")
+
+    signals = build_signals(df, rules)
+    result = run_backtest(df, signals, p)
+    ml = score_trades(df, to_bars(df, signals), signals, p, result["trades"])
+    for t in result["trades"]:
+        del t["signalIndex"]
+
+    warnings: list[str] = []
+    before = len(df) - len(inside)
+    longest = max([x or 0 for r in rules for x in (r.period, r.compare_period)], default=0)
+    if signals.skipped:
+        warnings.append(f"{len(signals.skipped)} rule(s) could not be tested on price history and were left out: " + "; ".join(f"“{s[:90]}”" for s in signals.skipped[:4]))
+    if not signals.conditions:
+        warnings.append("No entry rule can be tested on daily prices, so there are no trades.")
+    elif signals.skipped_entry:
+        warnings.append("Because an entry condition was left out, this backtest enters more often than the real strategy would.")
+    if before < longest:
+        warnings.append(f"Only {before} trading days of history exist before {p.start}, but the longest indicator needs {longest}. No entries are possible until it can be calculated.")
+    if inside["date"].iloc[0] > (req.start + timedelta(days=10)).isoformat():
+        warnings.append(f"Price history starts on {inside['date'].iloc[0]}, later than the requested start.")
+    if info["dropped"]:
+        warnings.append(f"{info['dropped']} invalid price row(s) were ignored.")
+    if result["tooSmall"]:
+        warnings.append(f"{result['tooSmall']} signal(s) were missed because the position size could not buy one share.")
+    if info["currency"] and info["currency"] != "INR":
+        warnings.append(f"Prices are in {info['currency']}. No currency conversion is applied, so read the ₹ amounts as {info['currency']}.")
+    if result["trades"] and len(result["trades"]) < 30:
+        warnings.append(f"Only {len(result['trades'])} trade(s): too few for the win rate to be reliable.")
+
+    params = {"start": p.start, "end": p.end, "initialCapital": p.initial_capital, "positionPct": p.position_pct, "targetPct": target, "stopPct": stop, "maxHoldDays": p.max_hold,
+              "commissionPct": p.commission_pct, "slippagePct": p.slippage_pct, "ambiguousBar": p.ambiguous_bar, "exitBasis": p.exit_basis}
+    stock = {"symbol": symbol, "exchange": req.exchange, "name": None, "currency": info["currency"]}
+    response = {
+        "jobId": None, "strategy": {"id": row["id"], "name": row["name"]}, "stock": stock, "params": params,
+        "metrics": {**result["metrics"], "accuracy": ml["accuracy"]}, "ml": ml, "trades": result["trades"], "equity": result["equity"],
+        "drawdown": result["drawdown"], "monthlyReturns": result["monthlyReturns"], "prices": result["prices"], "warnings": warnings,
+        "usedRules": signals.used, "skippedRules": signals.skipped,
+        "data": {"source": "Twelve Data (daily, split-adjusted)", "fetchedAt": info["fetchedAt"], "firstBar": inside["date"].iloc[0], "lastBar": inside["date"].iloc[-1],
+                 "bars": len(inside), "warmupBars": before},
+        "disclaimer": "Historical simulation only. Not live trading and not investment advice.",
+    }
+    try:
+        response["jobId"] = repo.save_backtest(row["id"], stock, params, response)
+    except ApiError as exc:
+        log.warning("Backtest not saved: %s", exc.message)
+        warnings.append(f"This result was not saved to your history. {exc.message}")
+    return response
+
+
+@app.get("/api/backtests")
+def list_backtests(repo: Repo) -> dict[str, Any]:
+    return {"backtests": repo.list_backtests()}
+
+
+@app.get("/api/backtests/{job_id}")
+def get_backtest(repo: Repo, job_id: uuid.UUID) -> dict[str, Any]:
+    found = repo.get_backtest(str(job_id))
+    if not found:
+        raise ApiError(404, "NOT_FOUND", "Backtest not found.")
+    return {"backtest": found}

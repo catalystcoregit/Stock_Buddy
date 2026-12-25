@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
@@ -7,11 +7,12 @@ import {
 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { useAuth } from '../context/AuthContext'
-import { stocks } from '../data/mock'
+import { api, type Health } from '../lib/api'
+import { useSymbolSearch } from '../components/StockPicker'
 import { Dropdown, MenuItem, Tooltip } from '../components/ui/primitives'
 import { ToastHost } from '../components/ui/overlays'
 import { Particles } from '../components/Particles'
-import { cn } from '../lib/utils'
+import { cn, pct } from '../lib/utils'
 
 export const nav = [
   { to: '/upload', label: 'Upload Strategy', icon: Upload },
@@ -19,6 +20,8 @@ export const nav = [
   { to: '/backtest', label: 'Backtesting', icon: FlaskConical },
   { to: '/settings', label: 'Settings', icon: SettingsIcon },
 ]
+
+const livePages = nav.map(n => n.to)
 
 const comingSoon = [
   { to: '/', label: 'Overview', icon: LayoutDashboard },
@@ -108,9 +111,15 @@ function GlobalSearch() {
   const [q, setQ] = useState('')
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
-  const { selectStock, toast } = useApp()
+  const { selectLive, toast } = useApp()
   const nav = useNavigate()
-  const results = useMemo(() => q.trim() ? stocks.filter(s => (s.name + s.symbol).toLowerCase().includes(q.toLowerCase())).slice(0, 6) : [], [q])
+  const { hits, busy, err } = useSymbolSearch(q)
+  const results = hits.slice(0, 6)
+  const choose = async (s: (typeof hits)[number]) => {
+    selectLive({ symbol: s.symbol, exchange: s.exchange, name: s.name }); setOpen(false); setQ(''); nav('/backtest')
+    try { const p = await api.livePrice(s.symbol, s.exchange); toast({ kind: 'info', title: `${s.name}: ${p.currency ?? ''} ${p.price.toLocaleString('en-IN')}`, body: `${s.exchange}:${s.symbol}${p.percentChange !== null ? ` · ${pct(p.percentChange, 2, true)}` : ''}` }) }
+    catch (e) { toast({ kind: 'warning', title: `${s.name} selected`, body: `Live price unavailable: ${(e as Error).message}` }) }
+  }
   useEffect(() => {
     const h = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false) }
     const k = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); ref.current?.querySelector('input')?.focus() } }
@@ -124,16 +133,29 @@ function GlobalSearch() {
       <kbd className="absolute right-3 top-1/2 hidden -translate-y-1/2 rounded border border-line px-1.5 py-0.5 text-[10px] font-semibold text-mute sm:block">Ctrl K</kbd>
       {open && q && (
         <div className="glass absolute z-50 mt-2 w-full rounded-xl border border-line p-1.5 shadow-pop">
-          {results.length === 0 && <div className="px-3 py-4 text-center text-sm text-mute">No matches for “{q}” in demo universe</div>}
+          {results.length === 0 && <div className={cn('px-3 py-4 text-center text-sm', err ? 'text-down' : 'text-mute')}>{err ?? (busy ? 'Searching…' : `No matches for “${q}”`)}</div>}
           {results.map(s => (
-            <button key={s.symbol} className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left hover:bg-elev"
-              onClick={() => { selectStock(s.symbol); setOpen(false); setQ(''); toast({ kind: 'info', title: `${s.name} selected`, body: `${s.exchange}:${s.symbol}` }); nav('/stocks') }}>
-              <div><div className="text-sm font-semibold">{s.name}</div><div className="text-xs text-mute">{s.sector}</div></div>
+            <button key={s.exchange + s.symbol} className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left hover:bg-elev"
+              onClick={() => choose(s)}>
+              <div><div className="text-sm font-semibold">{s.name}</div><div className="text-xs text-mute">{s.country}</div></div>
               <span className="num rounded bg-elev px-1.5 py-0.5 text-[11px] font-semibold text-mute">{s.exchange}:{s.symbol}</span>
             </button>
           ))}
         </div>
       )}
+    </div>
+  )
+}
+
+/** What the backend is actually connected to. */
+function DataStatus() {
+  const [h, setH] = useState<Health | null | undefined>(undefined)
+  useEffect(() => { let live = true; api.health().then(x => live && setH(x)).catch(() => live && setH(null)); return () => { live = false } }, [])
+  if (h === undefined) return null
+  const [good, text] = h === null ? [false, 'backend offline'] : h.services.marketData.configured ? [true, 'Twelve Data'] : [false, 'add TWELVEDATA_API_KEY']
+  return (
+    <div className={cn('hidden items-center gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs font-medium xl:flex', good ? 'text-up' : 'text-warn')} title={h ? `Strategies are stored in ${h.database === 'supabase' ? 'Supabase' : 'a local SQLite file'}` : 'Start the Python backend on port 8000'}>
+      <span className={cn('h-1.5 w-1.5 rounded-full', good ? 'bg-up' : 'bg-warn')} />Market data: <b>{text}</b>
     </div>
   )
 }
@@ -148,9 +170,7 @@ function Topbar() {
       <button className="btn-ghost !p-2 lg:hidden" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu size={18} /></button>
       <GlobalSearch />
       <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
-        <div className="hidden items-center gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs font-medium text-warn xl:flex" title="This platform uses simulated data only">
-          <span className="h-1.5 w-1.5 rounded-full bg-warn" />Market status: <b>DEMO MODE</b> · simulated
-        </div>
+        <DataStatus />
         <button className="btn-ghost !p-2" aria-label="Toggle theme" onClick={() => updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })}>
           {settings.theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
         </button>
@@ -230,7 +250,8 @@ export default function AppShell() {
           <motion.div key={loc.pathname} style={{ willChange: 'auto' }} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: reduceMotion ? 0 : 0.2, ease: 'easeOut' }}><Outlet /></motion.div>
         </main>
         <footer className="border-t border-line px-6 py-4 text-center text-xs text-mute">
-          Quantora · Part 1 frontend prototype · all figures are <b className="text-warn">simulated demo data</b>, not investment advice.
+          {livePages.includes(loc.pathname) ? <>Quantora · backtests are historical simulations on Twelve Data prices, not investment advice.</>
+            : <>Quantora · preview page · figures here may be <b className="text-warn">simulated demo data</b>, not investment advice.</>}
         </footer>
       </div>
       <ToastHost />

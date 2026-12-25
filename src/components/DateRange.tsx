@@ -3,7 +3,7 @@ import { Field, Select } from './ui/primitives'
 import { cn, fmtDate, iso } from '../lib/utils'
 
 export interface Range { start: string; end: string }
-export const TODAY = new Date('2026-10-31')
+export const TODAY = new Date(iso(new Date()))
 const yrs = (n: number): Range => ({ start: iso(new Date(TODAY.getFullYear() - n, TODAY.getMonth(), TODAY.getDate())), end: iso(TODAY) })
 
 export const presets: { label: string; range: () => Range }[] = [

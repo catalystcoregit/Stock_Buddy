@@ -1,20 +1,27 @@
 import { supabase } from './supabase'
 
+/** FastAPI backend (backend/main.py): upload, strategies, stock search, live price and backtests. */
+export const PYTHON_API_URL = (import.meta.env.VITE_PYTHON_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '')
+
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public details?: unknown) { super(message) }
 }
 
-async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function send<T>(url: string, init: RequestInit, unreachable: string): Promise<T> {
   const { data } = (await supabase?.auth.getSession()) ?? { data: { session: null } }
   const headers = new Headers(init.headers)
   if (data.session) headers.set('Authorization', `Bearer ${data.session.access_token}`)
   if (init.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json')
   let res: Response
-  try { res = await fetch('/api' + path, { ...init, headers }) } catch { throw new ApiError(0, 'NETWORK', 'Cannot reach the API server. Is it running (npm run dev)?') }
+  try { res = await fetch(url, { ...init, headers }) } catch { throw new ApiError(0, 'NETWORK', unreachable) }
   const body = await res.json().catch(() => null)
   if (!res.ok) throw new ApiError(res.status, body?.error?.code ?? 'ERROR', body?.error?.message ?? `Request failed (${res.status})`, body?.error?.details)
   return body as T
 }
+/** Python backend. */
+const py = <T>(path: string, init: RequestInit = {}) => send<T>(`${PYTHON_API_URL}/api${path}`, init, 'Cannot reach the Python backend. Start it with: python -m uvicorn main:app --reload --port 8000')
+/** Node API: only the "Coming Soon" pages (screener charts, analysis, paper trading) still use it. */
+const node = <T>(path: string, init: RequestInit = {}) => send<T>('/api' + path, init, 'Cannot reach the API server. Is it running (npm run dev)?')
 const json = (method: string, body: unknown): RequestInit => ({ method, body: JSON.stringify(body) })
 
 export interface ServerRule {
@@ -26,8 +33,14 @@ export interface ServerRule {
 export interface LiveStrategy {
   id: string; name: string; description: string; category: string; pdf_filename: string | null; pdf_size_bytes: number | null; page_count: number | null
   status: 'uploaded' | 'extracting' | 'needs_review' | 'confirmed' | 'failed'; extraction_error: string | null; created_at: string; updated_at: string
-  extracted_rules?: { count: number }[] | ServerRule[]
+  rule_count: number; params: StrategyParams
 }
+/** Trade parameters saved with a strategy. null = the document does not define it. */
+export interface StrategyParams { targetPct: number | null; stopLossPct: number | null; maxHoldingDays: number | null; conflictResolution: 'stop_first' | 'target_first' | null; exitBasis: 'close' | 'intraday' }
+export interface ConfirmedStrategy { id: string; name: string; category: string; pdf_filename: string | null; rule_count: number; params: StrategyParams }
+export interface FileValidation { ok: boolean; kind: string; sizeBytes: number; pageCount: number | null; textChars: number; message: string | null; warnings: string[]; checks: { key: string; label: string; value: string; status: 'pass' | 'warn' | 'fail' }[] }
+export interface LivePrice { symbol: string; exchange: string | null; name: string | null; currency: string | null; price: number; previousClose: number | null; change: number | null; percentChange: number | null; isMarketOpen: boolean | null; asOf: string | null; source: string; fetchedAt: string }
+export interface Health { ok: boolean; database: 'supabase' | 'sqlite'; services: Record<'groq' | 'marketData' | 'deltaExchange' | 'backtestHistory', { configured: boolean }> }
 export interface SymbolHit { symbol: string; name: string; exchange: string; country?: string; currency?: string; instrument_type?: string }
 export interface Candle { date: string; open: number; high: number; low: number; close: number; volume: number | null }
 export interface EvalRow {
@@ -39,30 +52,57 @@ export interface AnalysisResult {
   summary: { compliancePct: number | null; passed: number; failed: number; insufficient: number; asOf: string; exitParameters: { type: string; metric: string; value: number | null; original_text: string }[]; notes: string[] }
   evaluations: EvalRow[]; explanationSource: string; data: { source: string; fetchedAt: string; lastCandle: string; fromCache: boolean }
 }
-export interface BtMetrics { totalTrades: number; winningTrades: number; losingTrades: number; breakevenTrades: number; winRate: number; lossRate: number; targetHitRate: number; stopHitRate: number; netPnl: number; avgProfit: number; avgLoss: number; maxDrawdown: number; maxDrawdownPct: number; riskReward: number; profitFactor: number; totalFees: number; returnPct: number; finalEquity: number }
-export interface BtTradeRow { tradeNo: number; entryDate: string; exitDate: string; entryPrice: number; exitPrice: number; targetPrice: number; stopPrice: number; quantity: number; fees: number; pnl: number; returnPct: number; outcome: string; holdDays: number; bothHitSameBar: boolean }
-export interface BacktestResult { jobId: string; stock: { symbol: string; exchange: string; name: string | null }; params: { start: string; end: string; initialCapital: number; targetPct: number; stopPct: number }; metrics: BtMetrics; trades: BtTradeRow[]; equity: { date: string; equity: number }[]; warnings: string[]; usedRules: string[]; skippedRules: string[]; data: { source: string; fetchedAt: string; firstBar: string; lastBar: string; bars: number }; disclaimer: string }
+export interface BtMetrics { totalTrades: number; winningTrades: number; losingTrades: number; breakevenTrades: number; winRate: number; lossRate: number; targetHitRate: number; stopHitRate: number; netPnl: number; avgProfit: number; avgLoss: number; maxDrawdown: number; maxDrawdownPct: number; riskReward: number | null; profitFactor: number | null; totalFees: number; returnPct: number; finalEquity: number; avgHoldDays: number; accuracy: number | null }
+export interface BtTradeRow { tradeNo: number; entryDate: string; exitDate: string; entryPrice: number; exitPrice: number; targetPrice: number; stopPrice: number; quantity: number; fees: number; pnl: number; returnPct: number; outcome: string; holdDays: number; bothHitSameBar: boolean; winProbability: number | null }
+export interface MlReport {
+  available: boolean; reason?: string; accuracy: number | null; baselineAccuracy?: number; rocAuc?: number | null; tradeAccuracy?: number | null; tradesScored?: number
+  model?: string; method?: string; trainSamples?: number; testSamples?: number; trainPeriod?: [string, string]; testPeriod?: [string, string]; topFeatures?: { name: string; importance: number }[]
+}
+export interface BacktestResult {
+  jobId: string | null; strategy: { id: string; name: string }; stock: { symbol: string; exchange: string; name: string | null; currency: string | null }
+  params: { start: string; end: string; initialCapital: number; positionPct: number; targetPct: number; stopPct: number; maxHoldDays: number | null; commissionPct: number; slippagePct: number; ambiguousBar: 'stop' | 'target'; exitBasis: 'close' | 'intraday' }
+  metrics: BtMetrics; ml: MlReport; trades: BtTradeRow[]; equity: { date: string; equity: number }[]; drawdown: { date: string; drawdown: number; drawdownPct: number }[]
+  monthlyReturns: { month: string; ret: number; pnl: number }[]; prices: { date: string; close: number }[]
+  warnings: string[]; usedRules: string[]; skippedRules: string[]
+  data: { source: string; fetchedAt: string; firstBar: string; lastBar: string; bars: number; warmupBars: number }; disclaimer: string
+}
 export interface BacktestRequest { strategyId: string; symbol: string; exchange: string; start: string; end: string; initialCapital: number; positionPct: number; targetPct: number; stopPct: number; maxHoldDays: number | null; commissionPct: number; slippagePct: number; ambiguousBar: 'stop' | 'target' }
+
 export interface PaperPosition {
   id: string; status: 'open' | 'closed'; entry_date: string; entry_price: number; quantity: number; entry_fee: number; target_pct: number | null; stop_pct: number | null
   last_price: number; last_evaluated_at: string; exit_price: number | null; exit_at: string | null; exit_reason: string | null; exit_fee: number | null; pnl: number | null
   stocks?: { symbol: string; exchange: string; name: string | null }; strategies?: { name: string }
 }
 
+const fileForm = (file: File, fields: Record<string, string> = {}) => { const f = new FormData(); Object.entries(fields).forEach(([k, v]) => f.append(k, v)); f.append('file', file); return f }
+
 export const api = {
-  health: () => call<{ services: Record<string, { configured: boolean; missing: string[] }> }>('/health'),
-  searchStocks: (q: string) => call<{ results: SymbolHit[]; source: string }>(`/stocks/search?q=${encodeURIComponent(q)}`),
-  prices: (ex: string, sym: string, start: string, end: string) => call<{ stock: { symbol: string; exchange: string; name: string | null; currency: string | null }; candles: Candle[]; source: string; fetchedAt: string; fromCache: boolean; gaps: unknown[] }>(`/stocks/${ex}/${sym}/prices?start=${start}&end=${end}`),
-  strategies: () => call<{ strategies: LiveStrategy[] }>('/strategies'),
-  strategy: (id: string) => call<{ strategy: LiveStrategy & { extracted_rules: ServerRule[] } }>(`/strategies/${id}`),
-  uploadStrategy: (file: File, meta: { name: string; description: string; category: string }) => { const f = new FormData(); f.append('name', meta.name); f.append('description', meta.description); f.append('category', meta.category); f.append('file', file); return call<{ strategy: LiveStrategy }>('/strategies', { method: 'POST', body: f }) },
-  extract: (id: string) => call<{ rules: ServerRule[]; pageCount: number; warnings: string[]; model: string }>(`/strategies/${id}/extract`, { method: 'POST' }),
-  saveRules: (id: string, rules: ServerRule[], confirm: boolean) => call<{ rules: ServerRule[]; confirmed: boolean }>(`/strategies/${id}/rules`, json('PUT', { rules, confirm })),
-  patchStrategy: (id: string, p: Partial<{ name: string; description: string; category: string }>) => call<{ strategy: LiveStrategy }>(`/strategies/${id}`, json('PATCH', p)),
-  duplicateStrategy: (id: string) => call<{ strategy: LiveStrategy }>(`/strategies/${id}/duplicate`, { method: 'POST' }),
-  deleteStrategy: (id: string) => call<{ ok: true }>(`/strategies/${id}`, { method: 'DELETE' }),
-  analyze: (b: { strategyId: string; symbol: string; exchange: string; start: string; end: string }) => call<AnalysisResult>('/analysis', json('POST', b)),
-  backtest: (b: BacktestRequest) => call<BacktestResult>('/backtests', json('POST', b)),
-  paperPositions: () => call<{ positions: PaperPosition[] }>('/paper-trading'),
-  runPaperTrading: (b: { strategyId: string; symbol: string; exchange: string; capital: number; positionPct: number; commissionPct: number; slippagePct: number }) => call<{ action: string; position: PaperPosition | null; stock: { symbol: string; exchange: string }; quote: { price: number | null }; signalDate: string; skippedRules: string[]; simulatedOnly: true }>('/paper-trading/run', json('POST', b)),
+  health: () => py<Health>('/health'),
+
+  // Stocks
+  searchStocks: (q: string) => py<{ results: SymbolHit[]; source: string }>(`/stocks/search?q=${encodeURIComponent(q)}`),
+  livePrice: (symbol: string, exchange?: string) => py<LivePrice>(`/stocks/live/${encodeURIComponent(symbol)}${exchange ? `?exchange=${encodeURIComponent(exchange)}` : ''}`),
+
+  // Module 1: Upload Strategy
+  validateFile: (file: File) => py<FileValidation>('/strategies/validate', { method: 'POST', body: fileForm(file) }),
+  uploadStrategy: (file: File, meta: { name: string; description: string; category: string }) => py<{ strategy: LiveStrategy; validation: FileValidation }>('/strategies', { method: 'POST', body: fileForm(file, meta) }),
+  extract: (id: string) => py<{ rules: ServerRule[]; pageCount: number | null; warnings: string[]; model: string }>(`/strategies/${id}/extract`, { method: 'POST' }),
+  saveRules: (id: string, rules: ServerRule[], confirm: boolean) => py<{ rules: ServerRule[]; confirmed: boolean; status: LiveStrategy['status'] }>(`/strategies/${id}/rules`, json('PUT', { rules, confirm })),
+
+  // Module 2: My Strategies
+  strategies: () => py<{ strategies: LiveStrategy[] }>('/strategies'),
+  strategy: (id: string) => py<{ strategy: LiveStrategy & { extracted_rules: ServerRule[] } }>(`/strategies/${id}`),
+  patchStrategy: (id: string, p: Partial<{ name: string; description: string; category: string }>) => py<{ strategy: LiveStrategy }>(`/strategies/${id}`, json('PATCH', p)),
+  duplicateStrategy: (id: string) => py<{ strategy: LiveStrategy }>(`/strategies/${id}/duplicate`, { method: 'POST' }),
+  deleteStrategy: (id: string) => py<{ ok: true }>(`/strategies/${id}`, { method: 'DELETE' }),
+
+  // Module 3: Backtesting
+  confirmedStrategies: () => py<{ strategies: ConfirmedStrategy[] }>('/strategies/confirmed'),
+  backtest: (b: BacktestRequest) => py<BacktestResult>('/backtests', json('POST', b)),
+
+  // Coming Soon pages (Node API)
+  prices: (ex: string, sym: string, start: string, end: string) => node<{ stock: { symbol: string; exchange: string; name: string | null; currency: string | null }; candles: Candle[]; source: string; fetchedAt: string; fromCache: boolean; gaps: unknown[] }>(`/stocks/${ex}/${sym}/prices?start=${start}&end=${end}`),
+  analyze: (b: { strategyId: string; symbol: string; exchange: string; start: string; end: string }) => node<AnalysisResult>('/analysis', json('POST', b)),
+  paperPositions: () => node<{ positions: PaperPosition[] }>('/paper-trading'),
+  runPaperTrading: (b: { strategyId: string; symbol: string; exchange: string; capital: number; positionPct: number; commissionPct: number; slippagePct: number }) => node<{ action: string; position: PaperPosition | null; stock: { symbol: string; exchange: string }; quote: { price: number | null }; signalDate: string; skippedRules: string[]; simulatedOnly: true }>('/paper-trading/run', json('POST', b)),
 }

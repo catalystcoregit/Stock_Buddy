@@ -27,6 +27,50 @@ local Python Catalyst Core (PDF extraction and deterministic analysis), Twelve D
 
 Vercel deployments need `CATALYST_CORE_URL` pointed at a separately deployed Python Catalyst Core service and the same `CATALYST_CORE_TOKEN` configured on both services; the local Python process is started by `npm run dev` only.
 
+## Python backend (Upload, My Strategies, Backtesting)
+
+`backend/` is a FastAPI service on port 8000 that serves the Upload, My Strategies and Backtesting pages. The Node API on
+port 8787 now only serves the "Coming Soon" pages. `backtest_service/` is an earlier prototype that also uses port 8000: do not run both.
+
+First time, in PowerShell from the project folder:
+
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+notepad .env
+```
+
+Every time, in two terminals:
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m uvicorn main:app --reload --port 8000
+```
+
+```powershell
+npm run dev
+```
+
+Open http://localhost:3000/#/upload. API reference: http://127.0.0.1:8000/docs. Tests, from `backend/`: `.\.venv\Scripts\python.exe -m pytest tests -q`.
+
+- Empty slots in `backend/.env` fall back to `.env.local`, so keys that are already there do not need to be pasted twice.
+- `SUPABASE_KEY` is the **service_role** (or `sb_secret_...`) key. It stays on the server. Requests still run as the signed-in user, so Row Level Security applies.
+- The browser reads its own `NEXT_PUBLIC_SUPABASE_*` values from `.env.local`. Set both sides or neither. With neither, everything is kept in
+  `backend/data/quantora.db` and there is no login (development only).
+- NSE/BSE prices need a Twelve Data plan that includes them (Grow or higher at the time of writing).
+- Run `supabase/migrations/20261226000000_quantora_backend.sql` in the Supabase SQL editor to allow the Momentum and Mean Reversion categories and `.docx`/`.txt` uploads.
+
+## Deployment
+
+- Frontend: Vercel builds the repository root (`vercel.json`). Set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` and
+  `VITE_PYTHON_API_URL` (the public address of the Python backend). They are read at build time, so redeploy after changing one.
+  Never add the service_role key to Vercel.
+- Python backend: any host that runs a long-lived Python process. `render.yaml` describes it for Render. Set `CORS_ORIGINS` to the Vercel address.
+- Supabase > Authentication > URL Configuration: add the Vercel address to Site URL and Redirect URLs.
+- The Node API (`server/`) is not deployed, so the "Coming Soon" pages have no data on the live site.
+
 ## Architecture / security
 - Browser only holds the Supabase URL + anon key. All other keys live in the API process.
 - The API verifies the user's JWT and then queries Postgres/Storage **as that user**, so Row Level Security is enforced.

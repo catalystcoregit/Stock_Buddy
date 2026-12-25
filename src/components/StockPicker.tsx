@@ -1,24 +1,47 @@
 import { useEffect, useRef, useState } from 'react'
 import { Loader2, Search } from 'lucide-react'
-import { api, ApiError, type SymbolHit } from '../lib/api'
+import { api, ApiError, type LivePrice, type SymbolHit } from '../lib/api'
+import { cn, pct, tone } from '../lib/utils'
 import { useApp, type LiveStock } from '../context/AppContext'
 
-/** Live Twelve Data symbol search with debounce and keyboard-friendly dropdown. */
-export function StockPicker({ value, onSelect, label = 'Stock' }: { value: LiveStock | null; onSelect: (s: SymbolHit) => void; label?: string }) {
+/** Debounced Twelve Data symbol search, preferred exchange first. */
+export function useSymbolSearch(q: string) {
   const { settings } = useApp()
-  const [q, setQ] = useState(''); const [open, setOpen] = useState(false)
   const [hits, setHits] = useState<SymbolHit[]>([]); const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null)
-  const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
+    let live = true
     const t = q.trim()
     if (t.length < 1) { setHits([]); setErr(null); return }
     const id = setTimeout(async () => {
       setBusy(true)
-      try { const r = await api.searchStocks(t); setHits([...r.results].sort((a, b) => Number(b.exchange === settings.exchange) - Number(a.exchange === settings.exchange))); setErr(null) }
-      catch (e) { setErr(e instanceof ApiError ? e.message : 'Search failed'); setHits([]) } finally { setBusy(false) }
+      try { const r = await api.searchStocks(t); if (live) { setHits([...r.results].sort((a, b) => Number(b.exchange === settings.exchange) - Number(a.exchange === settings.exchange))); setErr(null) } }
+      catch (e) { if (live) { setErr(e instanceof ApiError ? e.message : 'Search failed'); setHits([]) } } finally { if (live) setBusy(false) }
     }, 350)
-    return () => clearTimeout(id)
+    return () => { live = false; clearTimeout(id) }
   }, [q, settings.exchange])
+  return { hits, busy, err }
+}
+
+/** Latest Twelve Data quote for the selected stock. */
+function LiveQuote({ stock }: { stock: LiveStock }) {
+  const [state, setState] = useState<{ price?: LivePrice; err?: string }>({})
+  useEffect(() => {
+    let live = true
+    setState({})
+    api.livePrice(stock.symbol, stock.exchange).then(price => live && setState({ price })).catch(e => live && setState({ err: (e as Error).message }))
+    return () => { live = false }
+  }, [stock.symbol, stock.exchange])
+  const { price: p, err } = state
+  if (err) return <p className="mt-1.5 text-xs text-warn">Live price unavailable: {err}</p>
+  if (!p) return <p className="mt-1.5 text-xs text-mute">Loading live price…</p>
+  return <p className="mt-1.5 text-xs text-mute">Live price <b className="num text-ink">{p.currency} {p.price.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b>{p.percentChange !== null && <b className={cn('num ml-1.5', tone(p.percentChange))}>{pct(p.percentChange, 2, true)}</b>} · {p.isMarketOpen ? 'market open' : 'market closed'}{p.asOf ? ` · ${p.asOf}` : ''}</p>
+}
+
+/** Live Twelve Data symbol search with debounce and keyboard-friendly dropdown. */
+export function StockPicker({ value, onSelect, label = 'Stock' }: { value: LiveStock | null; onSelect: (s: SymbolHit) => void; label?: string }) {
+  const [q, setQ] = useState(''); const [open, setOpen] = useState(false)
+  const { hits, busy, err } = useSymbolSearch(q)
+  const ref = useRef<HTMLDivElement>(null)
   useEffect(() => { const h = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false) }; document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h) }, [])
   return (
     <div ref={ref} className="relative">
@@ -40,6 +63,7 @@ export function StockPicker({ value, onSelect, label = 'Stock' }: { value: LiveS
           ))}
         </div>
       )}
+      {value && <LiveQuote stock={value} />}
     </div>
   )
 }

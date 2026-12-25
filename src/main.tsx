@@ -20,7 +20,7 @@ import { AuthPage, ResetPassword, SetupRequired } from './pages/Auth'
 
 function Gate() {
   const a = useAuth()
-  if (!a.configured) return <SetupRequired />
+  if (!a.configured && !a.session) return <SetupRequired />
   if (a.loading) return <div className="flex min-h-screen items-center justify-center text-sm text-mute">Loading…</div>
   if (a.recovery) return <ResetPassword />
   if (!a.session) return <AuthPage />

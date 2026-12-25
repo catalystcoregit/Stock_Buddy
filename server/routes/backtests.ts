@@ -33,7 +33,7 @@ backtests.post('/', async (req, res, next) => {
 
     const stock = await ensureStock(d.symbol, d.exchange)
     const set = await getCandles(stock, addDays(d.start, -500), d.end)
-    const { data: job, error } = await req.db!.from('backtest_jobs').insert({ user_id: req.user!.id, strategy_id: d.strategyId, stock_id: stock.id, start_date: d.start, end_date: d.end, params, status: 'running', data_source: set.source, data_fetched_at: set.fetchedAt }).select().single()
+    const { data: job, error } = await req.db!.from('backtest_jobs').insert({ user_id: req.user!.id, strategy_id: d.strategyId, stock_id: stock.id, start_date: d.start, end_date: d.end, params, status: 'RUNNING', data_source: set.source, data_fetched_at: set.fetchedAt }).select().single()
     if (error) throw new HttpError(500, 'DB_ERROR', error.message)
     jobId = job.id
 
@@ -54,11 +54,11 @@ backtests.post('/', async (req, res, next) => {
     const m = result.metrics
     const { error: e2 } = await req.db!.from('backtest_results').insert({ job_id: job.id, user_id: req.user!.id, total_trades: m.totalTrades, winning_trades: m.winningTrades, losing_trades: m.losingTrades, win_rate: m.winRate, loss_rate: m.lossRate, target_hit_rate: m.targetHitRate, stop_hit_rate: m.stopHitRate, net_pnl: m.netPnl, avg_profit: m.avgProfit, avg_loss: m.avgLoss, max_drawdown: m.maxDrawdown, max_drawdown_pct: m.maxDrawdownPct, risk_reward: m.riskReward, metrics: { ...m, equity: result.equity, warnings, usedRules: result.usedRules, skippedRules: result.skippedRules } })
     if (e2) throw new HttpError(500, 'DB_ERROR', `Could not save results: ${e2.message}`)
-    await req.db!.from('backtest_jobs').update({ status: 'completed', completed_at: new Date().toISOString() }).eq('id', job.id)
+    await req.db!.from('backtest_jobs').update({ status: 'COMPLETED', completed_at: new Date().toISOString() }).eq('id', job.id)
 
     res.json({ jobId: job.id, stock, params, metrics: m, trades: result.trades, equity: result.equity, warnings, usedRules: result.usedRules, skippedRules: result.skippedRules, data: { source: set.source, fetchedAt: set.fetchedAt, firstBar: inRange[0].date, lastBar: inRange[inRange.length - 1].date, bars: inRange.length }, disclaimer: 'Historical simulation only. Not live trading and not investment advice.' })
   } catch (e) {
-    if (jobId) await req.db!.from('backtest_jobs').update({ status: 'failed', error: e instanceof Error ? e.message.slice(0, 500) : 'failed' }).eq('id', jobId)
+    if (jobId) await req.db!.from('backtest_jobs').update({ status: 'FAILED', error: e instanceof Error ? e.message.slice(0, 500) : 'failed' }).eq('id', jobId)
     next(e)
   }
 })
