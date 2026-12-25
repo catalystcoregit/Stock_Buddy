@@ -1,7 +1,8 @@
 import { supabase } from './supabase'
 
 /** FastAPI backend (backend/main.py): upload, strategies, stock search, live price and backtests. */
-export const PYTHON_API_URL = (import.meta.env.VITE_PYTHON_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '')
+/** On Vercel the backend is served from the same address as the site, so the built app uses relative URLs. */
+export const PYTHON_API_URL = (import.meta.env.VITE_PYTHON_API_URL || (import.meta.env.DEV ? 'http://127.0.0.1:8000' : '')).replace(/\/$/, '')
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public details?: unknown) { super(message) }
@@ -19,7 +20,7 @@ async function send<T>(url: string, init: RequestInit, unreachable: string): Pro
   return body as T
 }
 /** Python backend. */
-const py = <T>(path: string, init: RequestInit = {}) => send<T>(`${PYTHON_API_URL}/api${path}`, init, 'Cannot reach the Python backend. Start it with: python -m uvicorn main:app --reload --port 8000')
+const py = <T>(path: string, init: RequestInit = {}) => send<T>(`${PYTHON_API_URL}/api${path}`, init, import.meta.env.DEV ? 'Cannot reach the Python backend. Start it with: python -m uvicorn main:app --reload --port 8000' : 'Cannot reach the server. Check your connection and try again.')
 /** Node API: only the "Coming Soon" pages (screener charts, analysis, paper trading) still use it. */
 const node = <T>(path: string, init: RequestInit = {}) => send<T>('/api' + path, init, 'Cannot reach the API server. Is it running (npm run dev)?')
 const json = (method: string, body: unknown): RequestInit => ({ method, body: JSON.stringify(body) })
@@ -76,6 +77,19 @@ export interface PaperPosition {
 
 const fileForm = (file: File, fields: Record<string, string> = {}) => { const f = new FormData(); Object.entries(fields).forEach(([k, v]) => f.append(k, v)); f.append('file', file); return f }
 
+/** Vercel rejects request bodies over 4.5 MB. Larger files go straight to the user's own storage folder and only the path is sent. */
+const DIRECT_LIMIT = 4 * 1024 * 1024
+async function uploadForm(file: File, fields: Record<string, string> = {}): Promise<FormData> {
+  const user = file.size > DIRECT_LIMIT && supabase ? (await supabase.auth.getSession()).data.session?.user : null
+  if (!user || !supabase) return fileForm(file, fields)
+  const name = file.name.replace(/[^A-Za-z0-9._-]+/g, '_').slice(-100).replace(/^\.+/, '') || 'strategy.pdf'
+  const path = `${user.id}/incoming/${crypto.randomUUID()}/${name}`
+  const mime = /\.docx$/i.test(name) ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : /\.txt$/i.test(name) ? 'text/plain' : 'application/pdf'
+  const { error } = await supabase.storage.from('strategy-pdfs').upload(path, file, { contentType: mime })
+  if (error) throw new ApiError(502, 'STORAGE', `The file could not be uploaded. ${error.message}`)
+  const f = new FormData(); Object.entries({ ...fields, storage_path: path }).forEach(([k, v]) => f.append(k, v)); return f
+}
+
 export const api = {
   health: () => py<Health>('/health'),
 
@@ -84,8 +98,8 @@ export const api = {
   livePrice: (symbol: string, exchange?: string) => py<LivePrice>(`/stocks/live/${encodeURIComponent(symbol)}${exchange ? `?exchange=${encodeURIComponent(exchange)}` : ''}`),
 
   // Module 1: Upload Strategy
-  validateFile: (file: File) => py<FileValidation>('/strategies/validate', { method: 'POST', body: fileForm(file) }),
-  uploadStrategy: (file: File, meta: { name: string; description: string; category: string }) => py<{ strategy: LiveStrategy; validation: FileValidation }>('/strategies', { method: 'POST', body: fileForm(file, meta) }),
+  validateFile: async (file: File) => py<FileValidation>('/strategies/validate', { method: 'POST', body: await uploadForm(file) }),
+  uploadStrategy: async (file: File, meta: { name: string; description: string; category: string }) => py<{ strategy: LiveStrategy; validation: FileValidation }>('/strategies', { method: 'POST', body: await uploadForm(file, meta) }),
   extract: (id: string) => py<{ rules: ServerRule[]; pageCount: number | null; warnings: string[]; model: string }>(`/strategies/${id}/extract`, { method: 'POST' }),
   saveRules: (id: string, rules: ServerRule[], confirm: boolean) => py<{ rules: ServerRule[]; confirmed: boolean; status: LiveStrategy['status'] }>(`/strategies/${id}/rules`, json('PUT', { rules, confirm })),
 

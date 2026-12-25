@@ -8,10 +8,9 @@ httpx>=0.27,<1.0
 pandas>=2.2,<3.0
 numpy>=1.26,<3.0
 scikit-learn>=1.5,<2.0
-xgboost>=2.1,<4.0
-PyMuPDF>=1.24
+# the standard Linux build bundles large GPU libraries that do not fit in a Vercel function
+xgboost-cpu>=2.1,<4.0; sys_platform == "linux" and platform_machine == "x86_64"
+xgboost>=2.1,<4.0; sys_platform != "linux" or platform_machine != "x86_64"
+PyMuPDF>=1.24,<2.0
 python-docx>=1.1
 tzdata>=2024.1
-
-# tests only
-pytest>=8.0

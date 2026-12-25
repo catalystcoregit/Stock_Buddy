@@ -213,6 +213,19 @@ def test_supabase_full_flow_acts_as_the_user(supa):
     assert fake.files == {} and fake.tables["strategies"] == []
 
 
+def test_large_file_comes_from_the_users_own_storage_folder(supa):
+    client, fake = supa
+    path = "u1/incoming/11111111-2222-3333-4444-555555555555/demo.pdf"
+    fake.files[path] = PDF
+    assert client.post("/api/strategies/validate", data={"storage_path": path}).json()["ok"] and path not in fake.files
+    fake.files[path] = PDF
+    sid = client.post("/api/strategies", data={"name": "Big", "storage_path": path}).json()["strategy"]["id"]
+    assert list(fake.files) == [f"u1/{sid}/demo.pdf"]
+    for bad in (path.replace("u1/", "u2/", 1), f"u1/{sid}/demo.pdf", path.replace("demo.pdf", "../demo.pdf")):
+        assert client.post("/api/strategies/validate", data={"storage_path": bad}).json()["error"]["code"] == "BAD_PATH"
+    assert client.post("/api/strategies/validate").status_code == 400
+
+
 def test_supabase_rows_match_the_real_schema(supa):
     """Every column that is written exists in the project's migration."""
     client, fake = supa

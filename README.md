@@ -53,7 +53,7 @@ cd backend
 npm run dev
 ```
 
-Open http://localhost:3000/#/upload. API reference: http://127.0.0.1:8000/docs. Tests, from `backend/`: `.\.venv\Scripts\python.exe -m pytest tests -q`.
+Open http://localhost:3000/#/upload. API reference: http://127.0.0.1:8000/docs. Tests, from `backend/` after `pip install -r requirements-dev.txt`: `.\.venv\Scripts\python.exe -m pytest tests -q`.
 
 - Empty slots in `backend/.env` fall back to `.env.local`, so keys that are already there do not need to be pasted twice.
 - `SUPABASE_KEY` is the **service_role** (or `sb_secret_...`) key. It stays on the server. Requests still run as the signed-in user, so Row Level Security applies.
@@ -62,13 +62,22 @@ Open http://localhost:3000/#/upload. API reference: http://127.0.0.1:8000/docs. 
 - NSE/BSE prices need a Twelve Data plan that includes them (Grow or higher at the time of writing).
 - Run `supabase/migrations/20261226000000_quantora_backend.sql` in the Supabase SQL editor to allow the Momentum and Mean Reversion categories and `.docx`/`.txt` uploads.
 
-## Deployment
+## Deployment (Vercel)
 
-- Frontend: Vercel builds the repository root (`vercel.json`). Set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` and
-  `VITE_PYTHON_API_URL` (the public address of the Python backend). They are read at build time, so redeploy after changing one.
-  Never add the service_role key to Vercel.
-- Python backend: any host that runs a long-lived Python process. `render.yaml` describes it for Render. Set `CORS_ORIGINS` to the Vercel address.
-- Supabase > Authentication > URL Configuration: add the Vercel address to Site URL and Redirect URLs.
+One Vercel project serves everything from one address, as described in `vercel.json` (Vercel Services, in beta): the Vite site at `/` and the
+FastAPI backend (`backend/`) at `/api`. Import the repository, leave the build settings as detected, and set these environment variables:
+
+| Variable | Used by |
+|---|---|
+| `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | site (at build time) and backend |
+| `SUPABASE_SERVICE_ROLE_KEY` (or `SUPABASE_KEY`) | backend only, secret |
+| `GROQ_API_KEY` | backend only, secret |
+| `TWELVEDATA_API_KEY` | backend only, secret |
+
+- Do not set `VITE_PYTHON_API_URL` or `NEXT_PUBLIC_APP_URL` on Vercel: the site and backend share an address.
+- Supabase > Authentication > URL Configuration: set Site URL to the Vercel address and add it to Redirect URLs.
+- Vercel limits a Python function to 500 MB, so Linux installs `xgboost-cpu`. Test packages are in `backend/requirements-dev.txt`.
+- Vercel limits a request to 4.5 MB, so larger files go from the browser to the user's own Supabase Storage folder first.
 - The Node API (`server/`) is not deployed, so the "Coming Soon" pages have no data on the live site.
 
 ## Architecture / security

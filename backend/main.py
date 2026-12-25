@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from datetime import date, timedelta
 from functools import lru_cache
@@ -112,8 +113,21 @@ def _summary(row: dict[str, Any]) -> dict[str, Any]:
     return {**{k: v for k, v in row.items() if k != "extracted_rules"}, "rule_count": len(rules), "params": strategy_params(rules)}
 
 
-def _read(file: UploadFile) -> bytes:
-    return file.file.read(MAX_BYTES + 1)
+def _incoming(repo: Repository, file: Optional[UploadFile], storage_path: Optional[str]) -> tuple[str, bytes]:
+    """The uploaded file as (name, content): sent in the request, or, when it is too large for the host's request limit,
+    already placed by the browser in the user's own storage folder as <user_id>/incoming/<uuid>/<file>. That copy is removed after reading."""
+    if file is not None:
+        return file.filename or "", file.file.read(MAX_BYTES + 1)
+    if not storage_path:
+        raise ApiError(400, "VALIDATION", "Choose a file to upload.")
+    if not re.fullmatch(re.escape(repo.user_id) + r"/incoming/[0-9a-f-]{36}/[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}", storage_path):
+        raise ApiError(400, "BAD_PATH", "Invalid file path.")
+    data = repo.get_file(storage_path)
+    try:
+        repo.delete_file(storage_path)
+    except ApiError as exc:
+        log.warning("Could not remove a temporary upload: %s", exc.message)
+    return storage_path.rsplit("/", 1)[-1], data
 
 
 # ---------------------------------------------------------------- health
@@ -130,17 +144,18 @@ def health() -> dict[str, Any]:
 
 # ---------------------------------------------------------------- module 1: upload and extract
 @app.post("/api/strategies/validate")
-def validate_file(_: Repo, file: Annotated[UploadFile, File()]) -> dict[str, Any]:
+def validate_file(repo: Repo, file: Annotated[Optional[UploadFile], File()] = None, storage_path: Annotated[Optional[str], Form(max_length=300)] = None) -> dict[str, Any]:
     """Real checks for the "PDF validation" card. Stores nothing."""
-    return validation_report(parse_document(file.filename or "", _read(file)))
+    return validation_report(parse_document(*_incoming(repo, file, storage_path)))
 
 
 @app.post("/api/strategies", status_code=201)
-def upload_strategy(repo: Repo, file: Annotated[UploadFile, File()], name: Annotated[str, Form(max_length=160)],
+def upload_strategy(repo: Repo, name: Annotated[str, Form(max_length=160)], file: Annotated[Optional[UploadFile], File()] = None,
+                    storage_path: Annotated[Optional[str], Form(max_length=300)] = None,
                     category: Annotated[Category, Form()] = "Hybrid", description: Annotated[str, Form(max_length=2000)] = "") -> dict[str, Any]:
     if not name.strip():
         raise ApiError(400, "VALIDATION", "Give the strategy a name.")
-    data, filename = _read(file), file.filename or ""
+    filename, data = _incoming(repo, file, storage_path)
     doc = parse_document(filename, data)
     if doc.problem:
         raise doc.problem
