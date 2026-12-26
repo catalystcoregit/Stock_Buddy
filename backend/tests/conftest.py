@@ -16,7 +16,7 @@ DEMO = Path(__file__).resolve().parents[2] / "catalyst_core" / "data"
 
 @pytest.fixture
 def settings(tmp_path):
-    return load_settings({"GROQ_API_KEY": "test", "TWELVEDATA_API_KEY": "test", "QUANTORA_DATA_DIR": str(tmp_path)})
+    return load_settings({"GROQ_API_KEY": "test", "QUANTORA_DATA_DIR": str(tmp_path)})
 
 
 def rule(**kw) -> Rule:

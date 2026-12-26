@@ -2,6 +2,7 @@ import json
 import re
 
 import httpx
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
@@ -9,7 +10,7 @@ import database
 import main
 from config import load_settings
 from conftest import DEMO, random_walk
-from services.twelvedata_client import TwelveDataClient
+from services.yahoo_client import YahooFinanceClient
 from test_services import groq, llm
 
 PDF = (DEMO / "demo_rsi_bollinger_pullback.pdf").read_bytes()
@@ -24,21 +25,22 @@ EXTRACTED = [
 ]
 
 
-def market_handler(req):
-    if req.url.path == "/symbol_search":
-        return httpx.Response(200, json={"data": [{"symbol": "TCS", "instrument_name": "Tata Consultancy", "exchange": "NSE", "currency": "INR"}]})
-    if req.url.path == "/quote":
-        return httpx.Response(200, json={"symbol": "TCS", "close": "4100.5", "previous_close": "4000", "currency": "INR", "is_market_open": False})
+def history(ticker, period=None, start=None, end=None):
+    assert ticker == "TCS.NS"
+    if period:
+        frame = pd.DataFrame({"Close": [4000.0, 4100.5]}, index=pd.DatetimeIndex(["2024-01-04", "2024-01-05"]).tz_localize("Asia/Kolkata"))
+        return frame, {"regularMarketPrice": 4100.5, "currency": "INR"}
     df = random_walk()
-    df = df[(df["date"] >= req.url.params["start_date"]) & (df["date"] < req.url.params["end_date"])]
-    return httpx.Response(200, json={"meta": {"currency": "INR", "exchange_timezone": "Asia/Kolkata"}, "values": [{**r, "datetime": r["date"]} for r in df.to_dict("records")]})
+    df = df[(df["date"] >= start) & (df["date"] < end)]
+    frame = df[["open", "high", "low", "close", "volume"]].rename(columns=str.capitalize)
+    return frame.set_index(pd.DatetimeIndex(df["date"]).tz_localize("Asia/Kolkata")), {"currency": "INR"}
 
 
 @pytest.fixture
 def client(settings, monkeypatch):
     monkeypatch.setattr(main, "get_settings", lambda: settings)
-    td = TwelveDataClient(settings, httpx.Client(transport=httpx.MockTransport(market_handler)))
-    main.app.dependency_overrides[main.get_market] = lambda: td
+    market = YahooFinanceClient(history, lambda q: [])
+    main.app.dependency_overrides[main.get_market] = lambda: market
     monkeypatch.setattr(main, "extract_rules", lambda pages, s: main_extract(pages, s))
     yield TestClient(main.app)
     main.app.dependency_overrides.clear()
@@ -116,6 +118,11 @@ def test_draft_and_review_gate(client):
     rules[0]["value"] = None
     assert client.put(f"/api/strategies/{sid}/rules", json={"rules": rules, "confirm": True}).json()["error"]["code"] == "NEEDS_REVIEW"
     assert client.put(f"/api/strategies/{sid}/rules", json={"rules": rules, "confirm": False}).json()["status"] == "needs_review"
+
+
+def test_market_health(client):
+    r = client.get("/api/health/market").json()
+    assert r["ok"] and set(r["checks"]) == {"quote", "history", "search"}
 
 
 def test_stocks_and_errors(client):

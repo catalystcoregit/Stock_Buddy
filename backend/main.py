@@ -22,7 +22,7 @@ from services.documents import MAX_BYTES, MIME, parse_document, tagged_pages, va
 from services.groq_extractor import extract_rules
 from services.ml_model import score_trades
 from services.rules import confirmation_problems, normalize_all, strategy_params
-from services.twelvedata_client import TwelveDataClient
+from services.yahoo_client import PROVIDER, YahooFinanceClient
 
 log = logging.getLogger("quantora")
 app = FastAPI(title="Quantora Strategy Lab API", version="1.0.0")
@@ -78,12 +78,12 @@ def get_repo(authorization: Annotated[Optional[str], Header()] = None) -> Reposi
 
 
 @lru_cache(maxsize=1)
-def get_market() -> TwelveDataClient:
-    return TwelveDataClient(get_settings())
+def get_market() -> YahooFinanceClient:
+    return YahooFinanceClient()
 
 
 Repo = Annotated[Repository, Depends(get_repo)]
-Market = Annotated[TwelveDataClient, Depends(get_market)]
+Market = Annotated[YahooFinanceClient, Depends(get_market)]
 
 
 def _strategy(repo: Repository, sid: str) -> dict[str, Any]:
@@ -136,10 +136,28 @@ def health() -> dict[str, Any]:
     s = get_settings()
     return {"ok": True, "database": "supabase" if s.use_supabase else "sqlite", "services": {
         "groq": {"configured": bool(s.groq_key), "model": s.groq_model},
-        "marketData": {"configured": bool(s.twelvedata_key), "provider": "Twelve Data"},
+        "marketData": {"configured": True, "provider": PROVIDER},
         "deltaExchange": {"configured": bool(s.delta_key and s.delta_secret)},
         "backtestHistory": {"configured": not s.use_supabase or bool(s.supabase_service_key)},
     }}
+
+
+@app.get("/api/health/market")
+def market_health(market: Market) -> dict[str, Any]:
+    """Whether this server can reach Yahoo Finance: one fixed stock, no input, answers cached by the client."""
+    today = date.today()
+    checks: dict[str, Any] = {
+        "quote": lambda: market.live("TCS", "NSE")["asOf"],
+        "history": lambda: len(market.daily("TCS", "NSE", today - timedelta(days=365), today)[0]),
+        "search": lambda: len(market.search("ceat")),
+    }
+    result = {}
+    for name, check in checks.items():
+        try:
+            result[name] = {"ok": True, "detail": check()}
+        except ApiError as exc:
+            result[name] = {"ok": False, "detail": exc.code}
+    return {"ok": all(r["ok"] for r in result.values()), "provider": PROVIDER, "checks": result}
 
 
 # ---------------------------------------------------------------- module 1: upload and extract
@@ -278,7 +296,7 @@ Symbol = Annotated[str, Path(pattern=r"^[A-Za-z0-9.&_-]{1,30}$")]
 
 @app.get("/api/stocks/search")
 def search_stocks(_: Repo, market: Market, q: Annotated[str, Query(max_length=40)] = "") -> dict[str, Any]:
-    return {"results": market.search(q.strip()) if q.strip() else [], "source": "Twelve Data"}
+    return {"results": market.search(q.strip()) if q.strip() else [], "source": PROVIDER}
 
 
 @app.get("/api/stocks/live/{symbol}")
@@ -329,6 +347,8 @@ def create_backtest(repo: Repo, market: Market, req: BacktestRequest) -> dict[st
         warnings.append(f"Only {before} trading days of history exist before {p.start}, but the longest indicator needs {longest}. No entries are possible until it can be calculated.")
     if inside["date"].iloc[0] > (req.start + timedelta(days=10)).isoformat():
         warnings.append(f"Price history starts on {inside['date'].iloc[0]}, later than the requested start.")
+    if info["exchange"] != req.exchange.upper():
+        warnings.append(f"Yahoo Finance has too little {req.exchange} history for {symbol}, so this backtest uses the {info['exchange']} prices of the same share.")
     if info["dropped"]:
         warnings.append(f"{info['dropped']} invalid price row(s) were ignored.")
     if result["tooSmall"]:
@@ -346,7 +366,7 @@ def create_backtest(repo: Repo, market: Market, req: BacktestRequest) -> dict[st
         "metrics": {**result["metrics"], "accuracy": ml["accuracy"]}, "ml": ml, "trades": result["trades"], "equity": result["equity"],
         "drawdown": result["drawdown"], "monthlyReturns": result["monthlyReturns"], "prices": result["prices"], "warnings": warnings,
         "usedRules": signals.used, "skippedRules": signals.skipped,
-        "data": {"source": "Twelve Data (daily, split-adjusted)", "fetchedAt": info["fetchedAt"], "firstBar": inside["date"].iloc[0], "lastBar": inside["date"].iloc[-1],
+        "data": {"source": "Yahoo Finance (daily, split-adjusted)", "fetchedAt": info["fetchedAt"], "firstBar": inside["date"].iloc[0], "lastBar": inside["date"].iloc[-1],
                  "bars": len(inside), "warmupBars": before},
         "disclaimer": "Historical simulation only. Not live trading and not investment advice.",
     }

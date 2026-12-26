@@ -1,7 +1,8 @@
 # Quantora - Stock Strategy Analysis & Backtesting
 
 Vite + React + TypeScript frontend, Express + TypeScript API (`server/`), Supabase (Auth, Postgres, private Storage),
-local Python Catalyst Core (PDF extraction and deterministic analysis), Twelve Data (market data).
+local Python Catalyst Core (PDF extraction and deterministic analysis), Yahoo Finance (NSE/BSE prices for search, quotes and backtests),
+Twelve Data (only the "Coming Soon" pages served by the Node API).
 
 ## Setup
 1. `npm install`
@@ -59,7 +60,8 @@ Open http://localhost:3000/#/upload. API reference: http://127.0.0.1:8000/docs. 
 - `SUPABASE_KEY` is the **service_role** (or `sb_secret_...`) key. It stays on the server. Requests still run as the signed-in user, so Row Level Security applies.
 - The browser reads its own `NEXT_PUBLIC_SUPABASE_*` values from `.env.local`. Set both sides or neither. With neither, everything is kept in
   `backend/data/quantora.db` and there is no login (development only).
-- NSE/BSE prices need a Twelve Data plan that includes them (Grow or higher at the time of writing).
+- NSE/BSE prices come from Yahoo Finance through `yfinance`, with no key. `RELIANCE` on the NSE is `RELIANCE.NS`, on the BSE `RELIANCE.BO`. The data is unofficial,
+  can be delayed, is adjusted for splits but not dividends, and Yahoo can rate-limit requests. Common stocks are listed in `backend/services/symbols.py`; other searches ask Yahoo.
 - Run `supabase/migrations/20261226000000_quantora_backend.sql` in the Supabase SQL editor to allow the Momentum and Mean Reversion categories and `.docx`/`.txt` uploads.
 
 ## Deployment (Vercel)
@@ -72,7 +74,6 @@ FastAPI backend (`backend/`) at `/api`. Import the repository, leave the build s
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | site (at build time) and backend |
 | `SUPABASE_SERVICE_ROLE_KEY` (or `SUPABASE_KEY`) | backend only, secret |
 | `GROQ_API_KEY` | backend only, secret |
-| `TWELVEDATA_API_KEY` | backend only, secret |
 
 - Do not set `VITE_PYTHON_API_URL` or `NEXT_PUBLIC_APP_URL` on Vercel: the site and backend share an address.
 - Supabase > Authentication > URL Configuration: set Site URL to the Vercel address and add it to Redirect URLs.

@@ -4,7 +4,7 @@ import { api, ApiError, type LivePrice, type SymbolHit } from '../lib/api'
 import { cn, pct, tone } from '../lib/utils'
 import { useApp, type LiveStock } from '../context/AppContext'
 
-/** Debounced Twelve Data symbol search, preferred exchange first. */
+/** Debounced NSE/BSE symbol search, preferred exchange first. */
 export function useSymbolSearch(q: string) {
   const { settings } = useApp()
   const [hits, setHits] = useState<SymbolHit[]>([]); const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null)
@@ -22,7 +22,7 @@ export function useSymbolSearch(q: string) {
   return { hits, busy, err }
 }
 
-/** Latest Twelve Data quote for the selected stock. */
+/** Latest Yahoo Finance quote for the selected stock. */
 function LiveQuote({ stock }: { stock: LiveStock }) {
   const [state, setState] = useState<{ price?: LivePrice; err?: string }>({})
   useEffect(() => {
@@ -37,7 +37,7 @@ function LiveQuote({ stock }: { stock: LiveStock }) {
   return <p className="mt-1.5 text-xs text-mute">Live price <b className="num text-ink">{p.currency} {p.price.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</b>{p.percentChange !== null && <b className={cn('num ml-1.5', tone(p.percentChange))}>{pct(p.percentChange, 2, true)}</b>} · {p.isMarketOpen ? 'market open' : 'market closed'}{p.asOf ? ` · ${p.asOf}` : ''}</p>
 }
 
-/** Live Twelve Data symbol search with debounce and keyboard-friendly dropdown. */
+/** NSE/BSE symbol search with debounce and keyboard-friendly dropdown. */
 export function StockPicker({ value, onSelect, label = 'Stock' }: { value: LiveStock | null; onSelect: (s: SymbolHit) => void; label?: string }) {
   const [q, setQ] = useState(''); const [open, setOpen] = useState(false)
   const { hits, busy, err } = useSymbolSearch(q)

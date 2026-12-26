@@ -33,9 +33,6 @@ def not_configured(service: str, variable: str) -> ApiError:
 
 @dataclass(frozen=True)
 class Settings:
-    twelvedata_key: Optional[str]
-    twelvedata_url: str
-    twelvedata_rate_per_min: int
     groq_key: Optional[str]
     groq_model: str
     groq_url: str
@@ -87,9 +84,6 @@ def load_settings(env: Optional[Mapping[str, Optional[str]]] = None) -> Settings
     service = next((k for k in (key, first("SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SECRET_KEY")) if _is_service_key(k)), None)
     origins = first("CORS_ORIGINS", default="http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173")
     return Settings(
-        twelvedata_key=first("TWELVEDATA_API_KEY", "STOCK_API_KEY"),
-        twelvedata_url=(first("TWELVEDATA_BASE_URL", "STOCK_API_BASE_URL", default="https://api.twelvedata.com") or "").rstrip("/"),
-        twelvedata_rate_per_min=int(first("TWELVEDATA_RATE_PER_MIN", "STOCK_API_RATE_PER_MIN", default="8") or 8),
         groq_key=first("GROQ_API_KEY"),
         groq_model=first("GROQ_MODEL", default="openai/gpt-oss-120b") or "",
         groq_url=(first("GROQ_BASE_URL", default="https://api.groq.com/openai/v1") or "").rstrip("/"),

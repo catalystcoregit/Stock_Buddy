@@ -152,7 +152,7 @@ function DataStatus() {
   const [h, setH] = useState<Health | null | undefined>(undefined)
   useEffect(() => { let live = true; api.health().then(x => live && setH(x)).catch(() => live && setH(null)); return () => { live = false } }, [])
   if (h === undefined) return null
-  const [good, text] = h === null ? [false, 'backend offline'] : h.services.marketData.configured ? [true, 'Twelve Data'] : [false, 'add TWELVEDATA_API_KEY']
+  const [good, text] = h === null ? [false, 'backend offline'] : [true, 'Yahoo Finance (NSE/BSE)']
   return (
     <div className={cn('hidden items-center gap-2 rounded-lg border border-line px-2.5 py-1.5 text-xs font-medium xl:flex', good ? 'text-up' : 'text-warn')} title={h ? `Strategies are stored in ${h.database === 'supabase' ? 'Supabase' : 'a local SQLite file'}` : 'Start the Python backend on port 8000'}>
       <span className={cn('h-1.5 w-1.5 rounded-full', good ? 'bg-up' : 'bg-warn')} />Market data: <b>{text}</b>
@@ -250,7 +250,7 @@ export default function AppShell() {
           <motion.div key={loc.pathname} style={{ willChange: 'auto' }} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: reduceMotion ? 0 : 0.2, ease: 'easeOut' }}><Outlet /></motion.div>
         </main>
         <footer className="border-t border-line px-6 py-4 text-center text-xs text-mute">
-          {livePages.includes(loc.pathname) ? <>Quantora · backtests are historical simulations on Twelve Data prices, not investment advice.</>
+          {livePages.includes(loc.pathname) ? <>Quantora · backtests are historical simulations on Yahoo Finance (NSE/BSE) prices, not investment advice.</>
             : <>Quantora · preview page · figures here may be <b className="text-warn">simulated demo data</b>, not investment advice.</>}
         </footer>
       </div>

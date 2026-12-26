@@ -5,8 +5,10 @@ import json
 from datetime import date
 
 import httpx
+import pandas as pd
 import pytest
 from docx import Document
+from yfinance.exceptions import YFPricesMissingError, YFRateLimitError
 
 from config import ApiError, load_settings
 from conftest import DEMO, rule
@@ -14,7 +16,8 @@ from services.delta_exchange import DeltaExchangeClient, sign
 from services.documents import parse_document, validation_report
 from services.groq_extractor import _chunks, extract_rules
 from services.rules import confirmation_problems, normalize_rule, strategy_params
-from services.twelvedata_client import TwelveDataClient
+from services import symbols
+from services.yahoo_client import YahooFinanceClient, yahoo_ticker
 
 
 def http(handler):
@@ -122,41 +125,101 @@ def test_long_documents_are_split_without_loss():
     assert all(f"line 2-{k} " in "".join(parts) for k in range(150))
 
 
-# ---- twelve data
-def bar(day, o=10, h=11, l=9, c=10):
-    return {"datetime": day, "open": str(o), "high": str(h), "low": str(l), "close": str(c), "volume": "100"}
+# ---- yahoo finance
+def bars(*rows):
+    """rows of (day, open, high, low, close) as yfinance returns them."""
+    return pd.DataFrame([{"Open": o, "High": h, "Low": l, "Close": c, "Volume": 100} for _, o, h, l, c in rows],
+                        index=pd.DatetimeIndex([d for d, *_ in rows]).tz_localize("Asia/Kolkata"))
 
 
-def test_daily_parsing_caching_and_exclusive_end(settings):
+def test_symbols_map_to_yahoo():
+    assert yahoo_ticker("reliance", "NSE")[0] == "RELIANCE.NS" and yahoo_ticker("TATASTEEL", "BSE")[0] == "TATASTEEL.BO"
+    assert yahoo_ticker("TCS.BO", "NSE") == ("TCS.BO", "TCS", "BSE") and yahoo_ticker("M&M", None)[0] == "M&M.NS"
+    with pytest.raises(ApiError) as e:
+        yahoo_ticker("AAPL", "NASDAQ")
+    assert e.value.code == "UNSUPPORTED_EXCHANGE"
+
+
+def test_daily_parsing_caching_and_exclusive_end():
     calls = []
 
-    def handler(req):
-        calls.append(req)
-        return httpx.Response(200, json={"meta": {"currency": "INR", "exchange_timezone": "Asia/Kolkata"}, "values": [
-            bar("2024-01-03"), bar("2024-01-02"), bar("2024-01-04", h=1), bar("2024-01-05"), bar("2024-01-06")]})
-    td = TwelveDataClient(settings, http(handler))
-    df, info = td.daily("TCS", "NSE", date(2024, 1, 1), date(2024, 1, 5))
+    def history(ticker, **kw):
+        calls.append((ticker, kw))
+        return bars(("2024-01-03", 10, 11, 9, 10), ("2024-01-02", 10, 11, 9, 10), ("2024-01-04", 10, 1, 9, 10), ("2024-01-05", 10, 11, 9, 10), ("2024-01-06", 10, 11, 9, 10)), {"currency": "INR"}
+    market = YahooFinanceClient(history)
+    df, info = market.daily("TCS", "NSE", date(2024, 1, 1), date(2024, 1, 5))
     assert df["date"].tolist() == ["2024-01-02", "2024-01-03", "2024-01-05"] and info["dropped"] == 1 and info["currency"] == "INR"
-    assert calls[0].url.params["end_date"] == "2024-01-06" and "test" not in str(calls[0].url) and calls[0].headers["authorization"] == "apikey test"
-    td.daily("TCS", "NSE", date(2024, 1, 1), date(2024, 1, 5))
+    assert calls == [("TCS.NS", {"start": "2024-01-01", "end": "2024-01-06"})]
+    market.daily("TCS", "NSE", date(2024, 1, 1), date(2024, 1, 5))
     assert len(calls) == 1
 
 
-@pytest.mark.parametrize("code,expected", [(401, "MARKET_DATA_AUTH"), (403, "PLAN_LIMIT"), (429, "RATE_LIMITED"), (404, "NO_DATA")])
-def test_twelvedata_errors(settings, code, expected):
-    td = TwelveDataClient(settings, http(lambda r: httpx.Response(200, json={"status": "error", "code": code, "message": "m"})))
+def test_todays_unfinished_candle_is_left_out():
+    today = pd.Timestamp.now("Asia/Kolkata").date()
+    df, _ = YahooFinanceClient(lambda t, **kw: (bars(("2024-01-02", 10, 11, 9, 10), (str(today), 10, 11, 9, 10)), {})).daily("TCS", "NSE", date(2024, 1, 1), today)
+    assert df["date"].tolist() == ["2024-01-02"]
+
+
+def test_live_price_compares_with_the_previous_session():
+    def stamp(t):
+        return pd.Timestamp(t, tz="Asia/Kolkata")
+    meta = {"regularMarketPrice": 110.0, "regularMarketTime": stamp("2024-01-05 15:30"), "currency": "INR", "longName": "Tata Consultancy",
+            "currentTradingPeriod": {"regular": {"start": stamp("2024-01-05 09:15"), "end": stamp("2024-01-05 15:30")}}}
+    q = YahooFinanceClient(lambda t, **kw: (bars(("2024-01-04", 99, 101, 98, 100), ("2024-01-05", 100, 111, 99, 110)), meta)).live("TCS", "NSE")
+    assert (q["price"], q["previousClose"], q["change"], q["percentChange"]) == (110, 100, 10, 10)
+    assert q["isMarketOpen"] is False and q["asOf"] == "05 Jan 2024, 15:30 IST" and q["exchange"] == "NSE"
+
+
+def test_stale_quote_falls_back_to_the_latest_close():
+    meta = {"regularMarketPrice": 50.0, "regularMarketTime": pd.Timestamp("2023-10-22 15:30", tz="Asia/Kolkata")}
+    q = YahooFinanceClient(lambda t, **kw: (bars(("2024-01-04", 99, 101, 98, 100), ("2024-01-05", 100, 111, 99, 110)), meta)).live("TCS", "NSE")
+    assert q["price"] == 110 and q["previousClose"] == 100 and q["asOf"] == "2024-01-05"
+
+
+def test_short_bse_history_uses_the_nse_prices_of_the_same_share():
+    long = bars(*[(f"2024-01-{d:02d}", 10, 11, 9, 10) for d in range(1, 31)])
+
+    def market(bse):
+        def history(ticker, **kw):
+            if ticker.endswith(".NS"):
+                return long, {}
+            if bse is None:
+                raise YFPricesMissingError(ticker, "")
+            return bse, {}
+        return YahooFinanceClient(history).daily("TCS", "BSE", date(2024, 1, 1), date(2024, 1, 31))
+    assert market(None)[1]["exchange"] == "NSE" and market(long.tail(3))[1]["exchange"] == "NSE"
+    assert market(long)[1]["exchange"] == "BSE"
+
+
+@pytest.mark.parametrize("error,expected", [(YFRateLimitError(), "RATE_LIMITED"), (YFPricesMissingError("X.NS", ""), "NO_DATA"), (OSError("down"), "MARKET_DATA_UNREACHABLE")])
+def test_yahoo_errors(error, expected):
+    def history(ticker, **kw):
+        raise error
     with pytest.raises(ApiError) as e:
-        td.live("TCS", "NSE")
+        YahooFinanceClient(history).live("TCS", "NSE")
     assert e.value.code == expected
 
 
-def test_local_rate_limit(settings):
-    td = TwelveDataClient(settings, http(lambda r: httpx.Response(200, json={"data": []})))
-    for i in range(8):
-        td.search(f"q{i}")
+@pytest.mark.parametrize("query,first", [("Reliance", "RELIANCE"), ("tcs", "TCS"), ("Tata Steel", "TATASTEEL"), ("m&m", "M&M"), ("infosys", "INFY"), ("zomato", "ETERNAL"), ("state bank", "SBIN")])
+def test_builtin_symbol_list(query, first):
+    assert symbols.find(query)[0][0] == first
+
+
+def test_builtin_symbols_are_unique():
+    assert len({s[0] for s in symbols.STOCKS}) == len(symbols.STOCKS) and all(len(s) == 3 for s in symbols.STOCKS)
+
+
+def test_search_adds_yahoo_results_and_survives_an_outage():
+    def lookup(q):
+        return [{"symbol": "CEATLTD.NS", "longname": "CEAT Limited", "quoteType": "EQUITY"}, {"symbol": "CEAT", "quoteType": "EQUITY"}, {"symbol": "X.BO", "quoteType": "FUTURE"}]
+
+    def down(q):
+        raise OSError("down")
+    assert [(h["symbol"], h["exchange"]) for h in YahooFinanceClient(lookup=lookup).search("ceat")] == [("CEATLTD", "NSE")]
+    assert [(h["symbol"], h["exchange"]) for h in YahooFinanceClient(lookup=down).search("Tata Steel")] == [("TATASTEEL", "NSE"), ("TATASTEEL", "BSE")]
     with pytest.raises(ApiError) as e:
-        td.search("one more")
-    assert e.value.code == "RATE_LIMITED"
+        YahooFinanceClient(lookup=down).search("ceat")
+    assert e.value.code == "SEARCH_UNAVAILABLE"
 
 
 # ---- delta
