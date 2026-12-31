@@ -52,13 +52,13 @@ export default function MyStrategies() {
   }
 
   const menu = (s: LiveStrategy) => (
-    <Dropdown width="w-52" trigger={() => <button className="rounded-md border border-transparent p-1.5 text-mute transition hover:border-hair hover:bg-elev/60 hover:text-ink" aria-label={`Actions for ${s.name}`}><MoreHorizontal size={17} /></button>}>
+    <Dropdown width="w-52" trigger={() => <button className="icon-btn rounded-md border border-transparent p-1.5 text-mute transition hover:border-hair hover:bg-elev/60 hover:text-ink" aria-label={`Actions for ${s.name}`}><MoreHorizontal size={17} /></button>}>
       {close => (<>
         <MenuItem icon={<Eye size={15} />} onClick={() => { close(); openRules(s, 'view') }}>View strategy</MenuItem>
         <MenuItem icon={<Edit3 size={15} />} onClick={() => { close(); openRules(s, 'edit') }}>Edit rules</MenuItem>
         <MenuItem icon={<Pencil size={15} />} onClick={() => { close(); setRenaming(s); setForm({ name: s.name, category: s.category, description: s.description }) }}>Edit details</MenuItem>
         <MenuItem icon={<Copy size={15} />} onClick={() => { close(); run(() => api.duplicateStrategy(s.id), 'Strategy duplicated') }}>Duplicate</MenuItem>
-        <MenuItem icon={<Play size={15} />} onClick={() => { close(); analyze(s) }}>Start analysis</MenuItem>
+        <MenuItem icon={<Play size={15} />} onClick={() => { close(); analyze(s) }}>Run Backtest</MenuItem>
         <div className="my-1 h-px bg-hair" />
         <MenuItem icon={<Trash2 size={15} />} danger onClick={() => { close(); setDeleting(s) }}>Delete</MenuItem>
       </>)}
@@ -68,14 +68,14 @@ export default function MyStrategies() {
 
   return (
     <div>
-      <PageHeader eyebrow="Module 02 / Strategy library" title="My Strategies" sub="Strategies extracted from your PDFs. Only confirmed strategies can be used for analysis and backtests." actions={<Link to="/upload" className="btn-primary"><Plus size={16} />New strategy</Link>} />
+      <PageHeader eyebrow="Module 02 / Strategy library" title="My Strategies" sub="Strategies extracted from your PDFs. Only confirmed strategies can be used for analysis and backtests." actions={<Link to="/upload" className="btn-primary w-full sm:w-auto"><Plus size={16} />New Strategy</Link>} />
       <Card pad={false} className="mb-5 overflow-hidden">
-        <div className="toolbar divide-hair md:divide-x">
+        <div className="toolbar md:divide-x md:divide-hair">
           <div className="relative w-full border-b border-hair lg:w-auto lg:min-w-[180px] lg:flex-1 lg:border-b-0"><Search size={15} className="absolute left-4 top-1/2 -translate-y-1/2 text-mute" /><input className="input !pl-10" placeholder="Search strategies or PDF names" value={q} onChange={e => setQ(e.target.value)} aria-label="Search strategies" /></div>
-          <Select value={stat} onChange={setStat} options={['All statuses', 'Confirmed', 'Needs review', 'Draft', 'Failed']} className="min-w-[140px] flex-1 lg:w-36 lg:flex-none" />
-          <Select value={cat} onChange={setCat} options={['All categories', ...CATEGORIES]} className="min-w-[150px] flex-1 lg:w-40 lg:flex-none" />
-          <Select value={sort} onChange={setSort} options={['Newest modified', 'Newest created', 'Oldest created', 'Name A–Z']} className="min-w-[160px] flex-1 lg:w-44 lg:flex-none" />
-          <div className="flex items-center gap-1 px-2" role="group" aria-label="Layout">{([['Grid', LayoutGrid], ['List', List]] as const).map(([v, Icon]) => <button key={v} aria-label={`${v} view`} title={`${v} view`} aria-pressed={view === v} onClick={() => setView(v)} className={cn('rounded-md border p-1.5 transition', view === v ? 'border-brand/30 bg-brand/10 text-brand' : 'border-transparent text-mute hover:text-ink')}><Icon size={15} /></button>)}</div>
+          <Select value={stat} onChange={setStat} options={['All statuses', 'Confirmed', 'Needs review', 'Draft', 'Failed']} className="w-1/2 border-r border-hair md:w-auto md:min-w-[140px] md:flex-1 md:border-r-0 lg:w-36 lg:flex-none" />
+          <Select value={cat} onChange={setCat} options={['All categories', ...CATEGORIES]} className="w-1/2 md:w-auto md:min-w-[150px] md:flex-1 lg:w-40 lg:flex-none" />
+          <Select value={sort} onChange={setSort} options={['Newest modified', 'Newest created', 'Oldest created', 'Name A–Z']} className="min-w-0 flex-1 border-t border-hair md:min-w-[160px] md:border-t-0 lg:w-44 lg:flex-none" />
+          <div className="flex items-center gap-1 border-l border-t border-hair px-2 md:border-t-0" role="group" aria-label="Layout">{([['Grid', LayoutGrid], ['List', List]] as const).map(([v, Icon]) => <button key={v} aria-label={`${v} view`} title={`${v} view`} aria-pressed={view === v} onClick={() => setView(v)} className={cn('icon-btn rounded-md border p-1.5 transition', view === v ? 'border-brand/30 bg-brand/10 text-brand' : 'border-transparent text-mute hover:text-ink')}><Icon size={15} /></button>)}</div>
         </div>
       </Card>
       {err && <div role="alert" className="mb-4 flex items-center gap-2 rounded-md border border-down/30 bg-down/10 p-3 text-[13px] text-down"><AlertTriangle size={15} />{err}</div>}
@@ -99,7 +99,7 @@ export default function MyStrategies() {
                       <div key={k} className="min-w-0 px-2.5 py-2.5" title={tip}><dt className="eyebrow whitespace-nowrap !text-[9px] !tracking-[0.08em]">{k}</dt><dd className="num mt-2 whitespace-nowrap text-xs font-medium">{v}</dd></div>
                     ))}
                   </dl>
-                  <button className={cn('mt-3 w-full', s.status === 'confirmed' ? 'btn-gold' : 'btn-ghost !py-2.5 !text-mute')} onClick={() => analyze(s)}><Play size={14} />Start Analysis / Backtest</button>
+                  <button className={cn('mt-3 w-full', s.status === 'confirmed' ? 'btn-gold' : 'btn-ghost !py-2.5 !text-mute')} onClick={() => analyze(s)}><Play size={14} />Run Backtest</button>
                 </motion.div>
               ))}
             </AnimatePresence>
@@ -120,7 +120,7 @@ export default function MyStrategies() {
           <div className="space-y-5">
             <p className="text-sm text-mute">{viewing.description || 'No description'}</p>
             <div className="space-y-3">{viewing.extracted_rules.map((r, i) => <RuleCard key={r.id} rule={r} index={i} readOnly />)}</div>
-            <button className="btn-primary w-full" onClick={() => { analyze(viewing); setViewing(null) }}><Play size={15} />Start Analysis / Backtest</button>
+            <button className="btn-primary w-full" onClick={() => { analyze(viewing); setViewing(null) }}><Play size={15} />Run Backtest</button>
           </div>
         )}
       </Drawer>

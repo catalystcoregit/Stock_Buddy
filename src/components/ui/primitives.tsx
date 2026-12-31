@@ -27,7 +27,7 @@ export function Badge({ tone = 'neutral', children, dot, className }: { tone?: T
 export const outcomeTone = (o: string): Tone => (o === 'Target Hit' || o === 'Passed' || o === 'Active' ? 'up' : o === 'Stop Loss' || o === 'Failed' ? 'down' : o === 'Draft' || o === 'Manual Review' ? 'warn' : 'neutral')
 
 export function Card({ children, className, pad = true, glow, ...rest }: { children: ReactNode; className?: string; pad?: boolean; glow?: boolean } & React.HTMLAttributes<HTMLDivElement>) {
-  return <div {...rest} className={cn('surface', pad && 'p-5', glow && 'gradient-border', className)}>{children}</div>
+  return <div {...rest} className={cn('surface', pad && 'p-4 sm:p-5', glow && 'gradient-border', className)}>{children}</div>
 }
 export function CardHeader({ title, sub, right, demo, eyebrow }: { title: string; sub?: string; right?: ReactNode; demo?: boolean; eyebrow?: string }) {
   return (
@@ -41,12 +41,12 @@ export function CardHeader({ title, sub, right, demo, eyebrow }: { title: string
     </div>
   )
 }
-export function PageHeader({ title, sub, actions, eyebrow }: { title: string; sub?: string; actions?: ReactNode; eyebrow?: string }) {
+export function PageHeader({ title, sub, actions, eyebrow, as: H = 'h1' }: { title: string; sub?: string; actions?: ReactNode; eyebrow?: string; as?: 'h1' | 'h2' }) {
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div>
         {eyebrow && <div className="eyebrow mb-2.5">{eyebrow}</div>}
-        <h1 className="text-[26px] font-semibold leading-tight tracking-[-0.025em]">{title}</h1>
+        <H className="text-2xl leading-tight sm:text-[26px]">{title}</H>
         {sub && <p className="mt-1.5 max-w-2xl text-[13px] leading-relaxed text-mute">{sub}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -61,12 +61,12 @@ export function MetricCard({ label, value, numeric, format, sub, tone = 'neutral
   const shown = numeric !== undefined ? (format ? format(+counted) : counted) : value
   const color = tone === 'up' ? 'text-up' : tone === 'down' ? 'text-down' : tone === 'warn' ? 'text-warn' : tone === 'brand' ? 'text-brand' : tone === 'cyan' ? 'text-cyan' : 'text-ink'
   return (
-    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay, duration: 0.35 }} className={cn('surface lift group', hero ? 'gradient-border p-5' : 'p-4')} title={hint}>
+    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay, duration: 0.35 }} className={cn('surface lift group', hero ? 'gradient-border p-4 sm:p-5' : 'p-4')} title={hint}>
       <div className="flex items-center justify-between gap-2 text-mute">
         <span className="eyebrow !leading-tight !tracking-[0.1em]">{label}</span>{icon && <span className={cn('shrink-0 text-mute/60 transition-colors group-hover:text-brand', !hero && 'hidden lg:block')}>{icon}</span>}
       </div>
       <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
-        <div className={cn('num whitespace-nowrap font-semibold leading-tight !tracking-[-0.045em]', hero ? 'mt-4 text-[30px]' : 'mt-2.5 text-[19px]', color)}>{shown}</div>{aside}
+        <div className={cn('num whitespace-nowrap font-semibold leading-tight !tracking-[-0.045em]', hero ? 'mt-3 text-[22px] sm:mt-4 sm:text-[30px]' : 'mt-2.5 text-[19px]', color)}>{shown}</div>{aside}
       </div>
       {sub && <div className={cn('text-[11px] leading-snug text-mute', hero ? 'mt-2' : 'mt-1.5')}>{sub}</div>}
     </motion.div>
@@ -87,7 +87,7 @@ export function Segmented<T extends string>({ options, value, onChange, size = '
     <div className="inline-flex max-w-full overflow-x-auto rounded-md border border-hair bg-well p-0.5">
       {options.map(o => (
         <button key={o} onClick={() => onChange(o)}
-          className={cn('relative whitespace-nowrap rounded font-medium transition-colors duration-150', size === 'sm' ? 'px-2.5 py-1 text-xs' : 'px-3 py-1.5 text-xs', value === o ? 'text-brand' : 'text-mute hover:text-ink')}>
+          className={cn('relative shrink-0 whitespace-nowrap rounded font-medium transition-colors duration-150', size === 'sm' ? 'px-2.5 py-1 text-xs' : 'px-3 py-1.5 text-xs', value === o ? 'text-brand' : 'text-mute hover:text-ink')}>
           {value === o && <motion.span layoutId={`seg-${options.join('')}`} className="absolute inset-0 rounded border border-brand/25 bg-brand/10" transition={{ type: 'spring', stiffness: 400, damping: 32 }} />}
           <span className="relative">{o}</span>
         </button>

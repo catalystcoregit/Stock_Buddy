@@ -70,6 +70,9 @@ export interface BacktestResult {
 }
 export interface BacktestRequest { strategyId: string; symbol: string; exchange: string; start: string; end: string; initialCapital: number; positionPct: number; targetPct: number; stopPct: number; maxHoldDays: number | null; commissionPct: number; slippagePct: number; ambiguousBar: 'stop' | 'target' }
 
+/** One saved backtest, without its trades. */
+export interface BacktestSummary { id: string; strategyId: string; strategyName: string | null; symbol: string | null; exchange: string | null; params: Partial<BacktestResult['params']>; metrics: Partial<BtMetrics>; createdAt: string }
+
 export interface PaperPosition {
   id: string; status: 'open' | 'closed'; entry_date: string; entry_price: number; quantity: number; entry_fee: number; target_pct: number | null; stop_pct: number | null
   last_price: number; last_evaluated_at: string; exit_price: number | null; exit_at: string | null; exit_reason: string | null; exit_fee: number | null; pnl: number | null
@@ -114,6 +117,7 @@ export const api = {
 
   // Module 3: Backtesting
   confirmedStrategies: () => py<{ strategies: ConfirmedStrategy[] }>('/strategies/confirmed'),
+  backtests: () => py<{ backtests: BacktestSummary[] }>('/backtests'),
   backtest: (b: BacktestRequest) => py<BacktestResult>('/backtests', json('POST', b)),
 
   // Coming Soon pages (Node API)

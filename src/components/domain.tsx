@@ -67,7 +67,7 @@ export function TradeTable({ trades, onSelect, sort, onSort, scale = trades }: {
       <table className="w-full [&_td:first-child]:pl-5 [&_td]:px-2 [&_th:first-child]:pl-5 [&_th]:px-2">
         <thead className="border-y border-hair bg-well">
           <tr>{cols.map(([k, l]) => (
-            <th key={k} className={cn('th', numeric.has(k) && '!text-right', (k === 'target' || k === 'stop') && 'hidden lg:table-cell', onSort && 'cursor-pointer select-none hover:text-ink')} onClick={() => onSort?.(k)} aria-sort={sort?.key === k ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
+            <th key={k} className={cn('th', numeric.has(k) && '!text-right', k === 'id' && 'sticky-col', onSort && 'cursor-pointer select-none hover:text-ink')} onClick={() => onSort?.(k)} aria-sort={sort?.key === k ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
               <span className="inline-flex items-center gap-1">{l}{sort?.key === k && (sort.dir === 1 ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}</span>
             </th>
           ))}<th className="th" /></tr>
@@ -75,14 +75,14 @@ export function TradeTable({ trades, onSelect, sort, onSort, scale = trades }: {
         <tbody className="rows divide-y divide-hair">
           {trades.map(t => (
             <tr key={t.id + t.entryDate} onClick={() => onSelect(t)} tabIndex={0} aria-label={`Trade ${t.id}, open details`} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(t) } }} className="group focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-brand">
-              <td className="td num text-brand">{t.id}</td>
+              <td className="td num sticky-col text-brand">{t.id}</td>
               <td className="td num font-medium">{t.symbol}</td>
               <td className="td num text-mute">{shortDate(t.entryDate)}</td>
               <td className="td num text-mute">{shortDate(t.exitDate)}</td>
               <td className="td num text-right">{inr(t.entry, 2)}</td>
               <td className="td num text-right">{inr(t.exit, 2)}</td>
-              <td className="td num hidden lg:table-cell text-right text-mute">{inr(t.target, 2)}</td>
-              <td className="td num hidden lg:table-cell text-right text-mute">{inr(t.stop, 2)}</td>
+              <td className="td num text-right text-mute">{inr(t.target, 2)}</td>
+              <td className="td num text-right text-mute">{inr(t.stop, 2)}</td>
               <MagnitudeCell value={t.pnl} max={max.pnl}>{signed(Math.round(t.pnl))}</MagnitudeCell>
               <MagnitudeCell value={t.ret} max={max.ret}>{pct(t.ret, 2, true)}</MagnitudeCell>
               <td className="td"><Badge tone={outcomeTone(t.outcome)}>{outcomeIcon(t.outcome)}{t.outcome}</Badge></td>
@@ -109,7 +109,7 @@ export function TradeDrawer({ trade, onClose }: { trade: Trade | null; onClose: 
     })
   }, [trade])
   return (
-    <Drawer open={!!trade} onClose={onClose} width="max-w-lg" title={trade ? `Trade ${trade.id}` : ''}
+    <Drawer open={!!trade} onClose={onClose} width="sm:max-w-[420px]" title={trade ? `Trade ${trade.id}` : ''}
       subtitle={trade && <span><span className="num text-brand">{trade.symbol}</span> · {trade.strategy}</span>}>
       {trade && (
         <div className="space-y-6">
