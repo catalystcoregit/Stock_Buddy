@@ -13,7 +13,7 @@ import { cn, fmtDate } from '../lib/utils'
 
 const tone = (r: EvalRow['result']) => (r === 'PASS' ? 'up' : r === 'FAIL' ? 'down' : 'warn')
 const label = (r: EvalRow['result']) => (r === 'INSUFFICIENT_DATA' ? 'INSUFFICIENT DATA' : r)
-const fmt = (n: number | null) => (n === null ? '—' : Math.abs(n) >= 1000 ? n.toLocaleString('en-IN', { maximumFractionDigits: 2 }) : String(Math.round(n * 10000) / 10000))
+const fmt = (n: number | null) => (n === null ? 'n/a' : Math.abs(n) >= 1000 ? n.toLocaleString('en-IN', { maximumFractionDigits: 2 }) : String(Math.round(n * 10000) / 10000))
 const title = (e: EvalRow) => `${metricLabel[e.metric] ?? e.metric}${e.period ? ` (${e.period})` : ''}`
 
 export default function StockAnalysis() {
@@ -67,7 +67,7 @@ export default function StockAnalysis() {
               <div className="grid items-center gap-6 p-6 md:grid-cols-[220px_1fr]">
                 <div className="relative mx-auto h-[190px] w-[190px]">
                   <ResponsiveContainer><RadialBarChart innerRadius="86%" outerRadius="100%" data={[{ v: s.compliancePct ?? 0 }]} startAngle={90} endAngle={-270}><PolarAngleAxis type="number" domain={[0, 100]} tick={false} /><RadialBar dataKey="v" cornerRadius={3} fill={(s.compliancePct ?? 0) >= 75 ? 'rgb(var(--up))' : (s.compliancePct ?? 0) >= 50 ? 'rgb(var(--warn))' : 'rgb(var(--down))'} background={{ fill: 'rgb(var(--elev))' }} /></RadialBarChart></ResponsiveContainer>
-                  <div className="absolute inset-0 flex flex-col items-center justify-center"><div className="num text-4xl font-semibold">{s.compliancePct === null ? '—' : `${Math.round(s.compliancePct)}%`}</div><div className="text-[11px] font-semibold uppercase tracking-wider text-mute">Compliance</div></div>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center"><div className="num text-4xl font-semibold">{s.compliancePct === null ? 'n/a' : `${Math.round(s.compliancePct)}%`}</div><div className="text-[11px] font-semibold uppercase tracking-wider text-mute">Compliance</div></div>
                 </div>
                 <div>
                   <h2 className="text-xl font-semibold">{s.failed === 0 && s.passed > 0 ? 'All evaluated rules passed' : s.passed + s.failed === 0 ? 'No rule could be evaluated' : `${s.failed} rule(s) failed`}</h2>
@@ -116,7 +116,7 @@ export default function StockAnalysis() {
 
             {(s.exitParameters.length > 0 || s.notes.length > 0) && (
               <Card><CardHeader title="Notes" />
-                {s.exitParameters.length > 0 && <div className="mb-3 text-sm text-mute"><b className="text-ink">Exit parameters in this strategy (used by backtests, not pass/fail):</b><ul className="mt-1 list-disc pl-5">{s.exitParameters.map((p, i) => <li key={i}>{metricLabel[p.metric] ?? p.metric}: <span className="num">{p.value ?? '—'}</span> — “{p.original_text}”</li>)}</ul></div>}
+                {s.exitParameters.length > 0 && <div className="mb-3 text-sm text-mute"><b className="text-ink">Exit parameters in this strategy (used by backtests, not pass/fail):</b><ul className="mt-1 list-disc pl-5">{s.exitParameters.map((p, i) => <li key={i}>{metricLabel[p.metric] ?? p.metric}: <span className="num">{p.value ?? 'n/a'}</span>: “{p.original_text}”</li>)}</ul></div>}
                 <ul className="list-disc space-y-1 pl-5 text-sm text-mute">{s.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
               </Card>
             )}

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { motion } from 'framer-motion'
-import { AlertTriangle, CheckCircle2, KeyRound, Loader2, LogIn, Mail, UserPlus } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, CheckCircle2, KeyRound, Loader2, LogIn, Mail, UserPlus } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { Logo } from '../layouts/AppShell'
 import { Field } from '../components/ui/primitives'
@@ -9,7 +9,7 @@ import { cn } from '../lib/utils'
 function Frame({ children }: { children: React.ReactNode }) {
   return (
     <div className="relative flex min-h-screen items-center justify-center p-4">
-      <div className="pointer-events-none absolute inset-0"><div className="absolute inset-0 bg-gradient-to-b from-panel to-bg" /></div>
+      <div className="atmosphere pointer-events-none fixed inset-0" aria-hidden />
       <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="surface gradient-border !shadow-pop relative w-full max-w-[420px] p-8">
         <div className="mb-6 flex justify-center"><Logo /></div>{children}
       </motion.div>
@@ -54,7 +54,7 @@ export function AuthPage() {
         <button className="btn-primary w-full" disabled={busy}>{busy ? <Loader2 size={16} className="animate-spin" /> : mode === 'in' ? <LogIn size={16} /> : mode === 'up' ? <UserPlus size={16} /> : <Mail size={16} />}{mode === 'in' ? 'Sign in' : mode === 'up' ? 'Create account' : 'Send reset link'}</button>
       </form>
       <div className="mt-5 flex justify-between text-xs font-semibold">
-        {mode === 'in' ? <><button className="text-brand" onClick={() => { setMode('up'); setErr(null); setInfo(null) }}>Create account</button><button className="text-mute hover:text-ink" onClick={() => { setMode('reset'); setErr(null); setInfo(null) }}>Forgot password?</button></> : <button className={cn('text-brand')} onClick={() => { setMode('in'); setErr(null); setInfo(null) }}>← Back to sign in</button>}
+        {mode === 'in' ? <><button className="text-brand" onClick={() => { setMode('up'); setErr(null); setInfo(null) }}>Create account</button><button className="text-mute hover:text-ink" onClick={() => { setMode('reset'); setErr(null); setInfo(null) }}>Forgot password?</button></> : <button className={cn('inline-flex items-center gap-1 text-brand')} onClick={() => { setMode('in'); setErr(null); setInfo(null) }}><ArrowLeft size={13} />Back to sign in</button>}
       </div>
     </Frame>
   )

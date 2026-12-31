@@ -14,7 +14,7 @@ const kinds = ['All', ...Object.keys(icons)]
 function Spark({ id }: { id: string }) {
   const r = rng(hash(id)); let v = 0
   const d = Array.from({ length: 24 }, (_, i) => ({ i, v: (v += (r() - 0.35) * 10) }))
-  return <div className="h-12"><ResponsiveContainer><AreaChart data={d}><defs><linearGradient id={'s' + id} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="rgb(var(--brand))" stopOpacity={0.22} /><stop offset="100%" stopColor="rgb(var(--brand))" stopOpacity={0} /></linearGradient></defs><Area dataKey="v" stroke="rgb(var(--brand))" strokeWidth={1.8} fill={`url(#s${id})`} isAnimationActive={false} /></AreaChart></ResponsiveContainer></div>
+  return <div className="h-12"><ResponsiveContainer><AreaChart data={d}><defs><linearGradient id={'s' + id} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="rgb(var(--brand))" stopOpacity={0.22} /><stop offset="100%" stopColor="rgb(var(--brand))" stopOpacity={0} /></linearGradient></defs><Area dataKey="v" stroke="rgb(var(--cyan))" strokeWidth={1.8} fill={`url(#s${id})`} isAnimationActive={false} /></AreaChart></ResponsiveContainer></div>
 }
 
 export default function Reports() {
@@ -26,7 +26,7 @@ export default function Reports() {
   const [copied, setCopied] = useState(false)
   const list = reportsMock.filter(r => kind === 'All' || r.kind === kind)
 
-  const pdf = (id: string, name: string) => { setBusy(id); setTimeout(() => { setBusy(null); toast({ kind: 'info', title: 'PDF export is simulated', body: `${name} — real PDF generation arrives in Part 2.` }) }, 900) }
+  const pdf = (id: string, name: string) => { setBusy(id); setTimeout(() => { setBusy(null); toast({ kind: 'info', title: 'PDF export is simulated', body: `${name}: real PDF generation arrives in Part 2.` }) }, 900) }
   const csv = (r: (typeof reportsMock)[number]) => {
     const rows = [['Metric', 'Value'], ...r.metrics, ['Report', r.kind], ['Stock', r.stock], ['Strategy', getStrategy(r.strategy).name], ['Period', r.period], ['Note', 'SIMULATED DEMO DATA']]
     const blob = new Blob([rows.map(x => x.map(c => `"${c}"`).join(',')).join('\n')], { type: 'text/csv' })
@@ -71,7 +71,7 @@ export default function Reports() {
         )}
       </Modal>
       <Modal open={!!share} onClose={() => setShare(null)} title="Share report" width="max-w-md">
-        <p className="mb-3 text-sm text-mute">Anyone with the link could view <b className="text-ink">{share?.kind}</b>. Demo link — it won't open a real page.</p>
+        <p className="mb-3 text-sm text-mute">Anyone with the link could view <b className="text-ink">{share?.kind}</b>. Demo link: it won't open a real page.</p>
         <div className="flex gap-2"><input readOnly className="input num" value={`https://quantora.app/r/${share?.id}-demo`} /><button className="btn-primary" onClick={() => { navigator.clipboard?.writeText(`https://quantora.app/r/${share?.id}-demo`).catch(() => {}); setCopied(true); toast({ kind: 'success', title: 'Link copied (demo)' }) }}>{copied ? <Check size={15} /> : <Copy size={15} />}{copied ? 'Copied' : 'Copy'}</button></div>
       </Modal>
     </div>

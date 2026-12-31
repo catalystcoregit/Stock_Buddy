@@ -9,7 +9,7 @@ import { cn, compactInr, fmtDate, pct, tone } from '../lib/utils'
 
 const axis = { tick: { fill: 'rgb(var(--mute))', fontSize: 11 }, axisLine: { stroke: 'rgb(var(--line))' }, tickLine: false } as const
 const grid = <CartesianGrid stroke="rgb(var(--line))" fill="rgb(var(--panel))" fillOpacity={0.6} vertical={false} />
-const palette = ['rgb(var(--brand))', 'rgb(var(--cyan))', 'rgb(var(--warn))', '#8B7FD6', '#7C8DA6']
+const palette = ['rgb(var(--brand))', 'rgb(var(--cyan))', 'rgb(var(--warn))', '#4FA3A5', '#7C8DA6']
 const base = { capital: 1000000, sizing: 20, target: 8, stop: 4 }
 
 export default function PerformanceAnalytics() {
@@ -40,7 +40,7 @@ export default function PerformanceAnalytics() {
 
   return (
     <div className="space-y-6">
-      <PageHeader eyebrow="Deep dive" title="Performance Analytics" sub="Win/loss, target and risk analysis — plus comparisons across time periods and strategies." actions={<DemoTag label="SIMULATED ANALYTICS" />} />
+      <PageHeader eyebrow="Deep dive" title="Performance Analytics" sub="Win/loss, target and risk analysis, plus comparisons across time periods and strategies." actions={<DemoTag label="SIMULATED ANALYTICS" />} />
       <Card className="!p-4">
         <div className="grid gap-4 md:grid-cols-3">
           <Select label="Stock" value={selectedStock} onChange={selectStock} options={stocks.map(s => ({ value: s.symbol, label: `${s.name} (${s.exchange}:${s.symbol})` }))} />

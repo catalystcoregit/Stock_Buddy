@@ -1,4 +1,4 @@
-import { CalendarRange } from 'lucide-react'
+import { ArrowRight, CalendarRange } from 'lucide-react'
 import { Field, Select } from './ui/primitives'
 import { cn, fmtDate, iso } from '../lib/utils'
 
@@ -25,10 +25,10 @@ export function DateRangeSelector({ value, onChange, compact }: { value: Range; 
       <div className="flex flex-wrap gap-1.5">
         {[...presets.map(p => p.label), 'Custom Date Range'].map(l => (
           <button key={l} onClick={() => { const p = presets.find(x => x.label === l); if (p) onChange(p.range()) }}
-            className={cn('rounded-md border px-3 py-1 text-xs font-semibold transition', current === l ? 'border-brand bg-brand/15 text-brand' : 'border-line text-mute hover:border-brand/40 hover:text-ink')}>{l}</button>
+            className={cn('num rounded border px-2 py-1 text-[11px] transition', current === l ? 'border-brand/50 bg-brand/10 text-brand' : 'border-hair text-mute hover:border-brand/40 hover:text-ink')}>{l}</button>
         ))}
       </div>
-      <div className={cn('grid gap-3', compact ? 'grid-cols-2' : 'sm:grid-cols-2')}>
+      <div className={cn('grid gap-3', compact ? 'grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2' : 'sm:grid-cols-2')}>
         <Field label="Start date"><input type="date" className="input num" value={value.start} max={value.end} onChange={e => onChange({ ...value, start: e.target.value })} /></Field>
         <Field label="End date"><input type="date" className="input num" value={value.end} min={value.start} max={iso(TODAY)} onChange={e => onChange({ ...value, end: e.target.value })} /></Field>
       </div>
@@ -39,8 +39,8 @@ export function DateRangeSelector({ value, onChange, compact }: { value: Range; 
 
 export function PeriodChip({ range }: { range: Range }) {
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-lg border border-brand/30 bg-brand/10 px-2.5 py-1 text-xs font-semibold text-brand">
-      <CalendarRange size={13} /><span className="num">{fmtDate(range.start)} → {fmtDate(range.end)}</span>
+    <span className="inline-flex items-center gap-1.5 rounded border border-hair bg-well px-2.5 py-1.5 text-xs text-mute">
+      <CalendarRange size={13} className="text-brand" /><span className="num text-ink">{fmtDate(range.start)}</span><ArrowRight size={11} /><span className="num text-ink">{fmtDate(range.end)}</span>
     </span>
   )
 }

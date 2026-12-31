@@ -101,14 +101,14 @@ export default function Overview() {
           <div className="h-[320px]">
             <ResponsiveContainer>
               <ComposedChart data={data} margin={{ left: 0, right: 8, top: 8 }}>
-                <defs><linearGradient id="ov" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="rgb(var(--brand))" stopOpacity={0.22} /><stop offset="100%" stopColor="rgb(var(--brand))" stopOpacity={0} /></linearGradient></defs>
+                <defs><linearGradient id="ov" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="rgb(var(--cyan))" stopOpacity={0.22} /><stop offset="100%" stopColor="rgb(var(--cyan))" stopOpacity={0} /></linearGradient></defs>
                 <CartesianGrid stroke="rgb(var(--line))" fill="rgb(var(--panel))" fillOpacity={0.6} vertical={false} />
                 <XAxis dataKey="date" tickFormatter={d => new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })} tick={{ fill: 'rgb(var(--mute))', fontSize: 11 }} axisLine={{ stroke: 'rgb(var(--line))' }} tickLine={false} minTickGap={36} />
                 <YAxis tickFormatter={v => compactInr(v)} tick={{ fill: 'rgb(var(--mute))', fontSize: 11 }} axisLine={false} tickLine={false} width={64} />
                 <RTooltip content={<ChartTooltip fmt={v => inr(v)} />} />
                 <ReferenceLine y={0} stroke="rgb(var(--line))" />
                 <Bar dataKey="daily" name="Period P/L" barSize={6} radius={[2, 2, 0, 0]} animationDuration={700}>{data.map((d, i) => <Cell key={i} fill={d.daily >= 0 ? 'rgb(var(--up))' : 'rgb(var(--down))'} fillOpacity={0.55} />)}</Bar>
-                <Area type="monotone" dataKey="cumulative" name="Cumulative P/L" stroke="rgb(var(--brand))" strokeWidth={1.75} fill="url(#ov)" animationDuration={900} />
+                <Area type="monotone" dataKey="cumulative" name="Cumulative P/L" stroke="rgb(var(--cyan))" strokeWidth={1.75} fill="url(#ov)" animationDuration={900} />
               </ComposedChart>
             </ResponsiveContainer>
           </div>
