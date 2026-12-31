@@ -20,15 +20,15 @@ export function Modal({ open, onClose, title, children, footer, width = 'max-w-l
     <AnimatePresence>
       {open && (
         <div className="fixed inset-0 z-[100] !m-0 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={title}>
-          <motion.div className="absolute inset-0 bg-black/65" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} />
+          <motion.div className="absolute inset-0 bg-black/70 backdrop-blur-[2px]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} />
           <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 4 }} transition={{ duration: 0.2 }}
-            className={cn('surface !shadow-pop relative max-h-[88vh] w-full overflow-y-auto bg-card', width)}>
-            <div className="flex items-center justify-between border-b border-line px-5 py-4">
+            className={cn('glass edge relative flex max-h-[88vh] w-full flex-col rounded-xl border', width)}>
+            <div className="flex items-center justify-between shrink-0 border-b border-hair px-5 py-4">
               <h3 className="text-base font-semibold">{title}</h3>
               <button onClick={onClose} className="rounded-md p-1 text-mute hover:bg-elev hover:text-ink" aria-label="Close"><X size={18} /></button>
             </div>
-            <div className="p-5">{children}</div>
-            {footer && <div className="flex justify-end gap-2 border-t border-line px-5 py-3">{footer}</div>}
+            <div className="min-h-0 overflow-y-auto p-5">{children}</div>
+            {footer && <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-hair px-5 py-3">{footer}</div>}
           </motion.div>
         </div>
       )}
@@ -41,7 +41,7 @@ export function ConfirmDialog({ open, onClose, onConfirm, title, body, confirmLa
     <Modal open={open} onClose={onClose} title={title} width="max-w-md"
       footer={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className={danger ? 'btn-danger' : 'btn-primary'} onClick={() => { onConfirm(); onClose() }}>{confirmLabel}</button></>}>
       <div className="flex gap-3">
-        <div className={cn('flex h-10 w-10 shrink-0 items-center justify-center rounded-full', danger ? 'bg-down/15 text-down' : 'bg-brand/15 text-brand')}><AlertTriangle size={18} /></div>
+        <div className={cn('flex h-10 w-10 shrink-0 items-center justify-center rounded-lg', danger ? 'bg-down/15 text-down' : 'bg-brand/15 text-brand')}><AlertTriangle size={18} /></div>
         <p className="text-sm text-mute">{body}</p>
       </div>
     </Modal>
@@ -54,10 +54,10 @@ export function Drawer({ open, onClose, title, subtitle, children, width = 'max-
     <AnimatePresence>
       {open && (
         <div className="fixed inset-0 z-[90] !m-0" role="dialog" aria-modal="true" aria-label={title}>
-          <motion.div className="absolute inset-0 bg-black/60" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} />
+          <motion.div className="absolute inset-0 bg-black/60 backdrop-blur-[2px]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} />
           <motion.aside initial={{ x: '100%' }} animate={{ x: 0 }} exit={{ x: '100%' }} transition={{ type: 'spring', stiffness: 320, damping: 36 }}
-            className={cn('absolute right-0 top-0 flex h-full w-full flex-col border-l border-line bg-panel shadow-pop', width)}>
-            <div className="flex items-start justify-between border-b border-line px-5 py-4">
+            className={cn('absolute right-0 top-0 glass flex h-full w-full flex-col border-l', width)}>
+            <div className="flex items-start justify-between shrink-0 border-b border-hair px-5 py-4">
               <div><h3 className="text-base font-semibold">{title}</h3>{subtitle && <div className="mt-1 text-xs text-mute">{subtitle}</div>}</div>
               <button onClick={onClose} className="rounded-md p-1 text-mute hover:bg-elev hover:text-ink" aria-label="Close panel"><X size={18} /></button>
             </div>
@@ -69,7 +69,7 @@ export function Drawer({ open, onClose, title, subtitle, children, width = 'max-
   )
 }
 
-const toastIcon = { success: <CheckCircle2 size={18} className="text-up" />, error: <XCircle size={18} className="text-down" />, info: <Info size={18} className="text-brand" />, warning: <AlertTriangle size={18} className="text-warn" /> }
+const toastIcon = { success: <CheckCircle2 size={18} className="text-brand" />, error: <XCircle size={18} className="text-down" />, info: <Info size={18} className="text-cyan" />, warning: <AlertTriangle size={18} className="text-warn" /> }
 export function ToastHost() {
   const { toasts, dismissToast } = useApp()
   return (
@@ -77,9 +77,9 @@ export function ToastHost() {
       <AnimatePresence>
         {toasts.map(t => (
           <motion.div key={t.id} layout initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 16 }}
-            className="glass pointer-events-auto flex items-start gap-3 rounded-xl border border-line p-3.5 shadow-pop">
+            className="glass edge pointer-events-auto relative flex items-start gap-3 rounded-lg border p-3.5">
             <div className="mt-0.5">{toastIcon[t.kind]}</div>
-            <div className="min-w-0 flex-1"><div className="text-sm font-semibold">{t.title}</div>{t.body && <div className="mt-0.5 text-xs text-mute">{t.body}</div>}</div>
+            <div className="min-w-0 flex-1"><div className="text-[13px] font-semibold">{t.title}</div>{t.body && <div className="mt-0.5 text-xs text-mute">{t.body}</div>}</div>
             <button onClick={() => dismissToast(t.id)} className="text-mute hover:text-ink" aria-label="Dismiss"><X size={14} /></button>
           </motion.div>
         ))}

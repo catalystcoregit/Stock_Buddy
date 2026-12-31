@@ -52,6 +52,7 @@ export interface Stock {
 }
 export type Outcome = 'Target Hit' | 'Stop Loss' | 'Time Exit' | 'Signal Exit' | 'End of Data'
 export interface Trade {
+  fees?: number
   id: string
   symbol: string
   strategyId: string
@@ -81,7 +82,7 @@ const R = (
 export const sampleRules: Rule[] = [
   R('r1', 'P/E Ratio', 'pe', '<', 25, '', 'Valuation', 'Prefer companies whose trailing price-to-earnings ratio is below 25.', 3),
   R('r2', 'Return on Equity', 'roe', '>', 15, '%', 'Profitability', 'Return on equity must exceed 15% on a sustained basis.', 4),
-  R('r3', 'Debt-to-Equity', 'de', '<', 1, '', 'Leverage', 'Avoid leveraged balance sheets — debt/equity should stay under 1.0.', 5),
+  R('r3', 'Debt-to-Equity', 'de', '<', 1, '', 'Leverage', 'Avoid leveraged balance sheets: debt/equity should stay under 1.0.', 5),
   R('r4', 'Revenue Growth (YoY)', 'revGrowth', '>', 10, '%', 'Growth', 'Year-on-year revenue growth should be above ten percent.', 6),
   R('r5', 'RSI (14)', 'rsi', '<', 70, '', 'Technical', 'Do not enter when the 14-day RSI is overbought (>= 70).', 8, { validation: 'warning' }),
 ]
@@ -265,7 +266,7 @@ export const reportsMock = [
   { id: 'rp6', kind: 'Stock Analysis Report', stock: 'SBIN', strategy: 's3', period: 'Last 1 Year', date: '2026-10-09', metrics: [['Compliance', '67%'], ['Rules passed', '2 / 3'], ['Review', '1 manual']] },
 ]
 export const notificationsMock = [
-  { id: 'n1', title: 'Rule extraction complete', body: 'quality-value-playbook.pdf — 5 rules found (demo).', time: '2h', unread: true },
+  { id: 'n1', title: 'Rule extraction complete', body: 'quality-value-playbook.pdf · 5 rules found (demo).', time: '2h', unread: true },
   { id: 'n2', title: 'Demo backtest finished', body: 'Momentum Breakout on RELIANCE (simulated).', time: '1d', unread: true },
   { id: 'n3', title: 'Report ready', body: 'Strategy Comparison Report is ready to view.', time: '3d', unread: false },
 ]

@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlertTriangle, Copy, Edit3, Eye, FileText, FolderKanban, LayoutGrid, Loader2, MoreHorizontal, Pencil, Play, Plus, Search, Trash2 } from 'lucide-react'
+import { AlertTriangle, Copy, Edit3, Eye, FileText, FolderKanban, LayoutGrid, List, Loader2, MoreHorizontal, Pencil, Play, Plus, Search, Trash2 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { api, ApiError, type LiveStrategy, type ServerRule } from '../lib/api'
 import { blankRule } from '../lib/rules'
-import { Badge, Card, CardSkeleton, Dropdown, EmptyState, ErrorState, Field, MenuItem, PageHeader, Segmented, Select } from '../components/ui/primitives'
+import { Badge, Card, CardSkeleton, Dropdown, EmptyState, ErrorState, Field, MenuItem, PageHeader, Select } from '../components/ui/primitives'
 import { ConfirmDialog, Drawer, Modal } from '../components/ui/overlays'
 import { CATEGORIES, RuleCard, RuleEditor } from './UploadStrategy'
 import { cn, fmtDate } from '../lib/utils'
@@ -52,14 +52,14 @@ export default function MyStrategies() {
   }
 
   const menu = (s: LiveStrategy) => (
-    <Dropdown width="w-52" trigger={() => <button className="rounded-md p-1.5 text-mute hover:bg-elev hover:text-ink" aria-label={`Actions for ${s.name}`}><MoreHorizontal size={17} /></button>}>
+    <Dropdown width="w-52" trigger={() => <button className="rounded-md border border-transparent p-1.5 text-mute transition hover:border-hair hover:bg-elev/60 hover:text-ink" aria-label={`Actions for ${s.name}`}><MoreHorizontal size={17} /></button>}>
       {close => (<>
         <MenuItem icon={<Eye size={15} />} onClick={() => { close(); openRules(s, 'view') }}>View strategy</MenuItem>
         <MenuItem icon={<Edit3 size={15} />} onClick={() => { close(); openRules(s, 'edit') }}>Edit rules</MenuItem>
         <MenuItem icon={<Pencil size={15} />} onClick={() => { close(); setRenaming(s); setForm({ name: s.name, category: s.category, description: s.description }) }}>Edit details</MenuItem>
         <MenuItem icon={<Copy size={15} />} onClick={() => { close(); run(() => api.duplicateStrategy(s.id), 'Strategy duplicated') }}>Duplicate</MenuItem>
         <MenuItem icon={<Play size={15} />} onClick={() => { close(); analyze(s) }}>Start analysis</MenuItem>
-        <div className="my-1 h-px bg-line" />
+        <div className="my-1 h-px bg-hair" />
         <MenuItem icon={<Trash2 size={15} />} danger onClick={() => { close(); setDeleting(s) }}>Delete</MenuItem>
       </>)}
     </Dropdown>
@@ -68,17 +68,17 @@ export default function MyStrategies() {
 
   return (
     <div>
-      <PageHeader title="My Strategies" sub="Strategies extracted from your PDFs. Only confirmed strategies can be used for analysis and backtests." actions={<Link to="/upload" className="btn-primary"><Plus size={16} />New strategy</Link>} />
-      <Card className="mb-5 !p-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative min-w-[200px] flex-1"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-mute" /><input className="input pl-9" placeholder="Search strategies or PDF names" value={q} onChange={e => setQ(e.target.value)} aria-label="Search strategies" /></div>
-          <Select value={stat} onChange={setStat} options={['All statuses', 'Confirmed', 'Needs review', 'Draft', 'Failed']} className="w-40" />
-          <Select value={cat} onChange={setCat} options={['All categories', ...CATEGORIES]} className="w-44" />
-          <Select value={sort} onChange={setSort} options={['Newest modified', 'Newest created', 'Oldest created', 'Name A–Z']} className="w-48" />
-          <Segmented options={['Grid', 'List'] as const} value={view} onChange={setView} size="sm" />
+      <PageHeader eyebrow="Module 02 / Strategy library" title="My Strategies" sub="Strategies extracted from your PDFs. Only confirmed strategies can be used for analysis and backtests." actions={<Link to="/upload" className="btn-primary"><Plus size={16} />New strategy</Link>} />
+      <Card pad={false} className="mb-5 overflow-hidden">
+        <div className="toolbar divide-hair md:divide-x">
+          <div className="relative w-full border-b border-hair lg:w-auto lg:min-w-[180px] lg:flex-1 lg:border-b-0"><Search size={15} className="absolute left-4 top-1/2 -translate-y-1/2 text-mute" /><input className="input !pl-10" placeholder="Search strategies or PDF names" value={q} onChange={e => setQ(e.target.value)} aria-label="Search strategies" /></div>
+          <Select value={stat} onChange={setStat} options={['All statuses', 'Confirmed', 'Needs review', 'Draft', 'Failed']} className="min-w-[140px] flex-1 lg:w-36 lg:flex-none" />
+          <Select value={cat} onChange={setCat} options={['All categories', ...CATEGORIES]} className="min-w-[150px] flex-1 lg:w-40 lg:flex-none" />
+          <Select value={sort} onChange={setSort} options={['Newest modified', 'Newest created', 'Oldest created', 'Name A–Z']} className="min-w-[160px] flex-1 lg:w-44 lg:flex-none" />
+          <div className="flex items-center gap-1 px-2" role="group" aria-label="Layout">{([['Grid', LayoutGrid], ['List', List]] as const).map(([v, Icon]) => <button key={v} aria-label={`${v} view`} title={`${v} view`} aria-pressed={view === v} onClick={() => setView(v)} className={cn('rounded-md border p-1.5 transition', view === v ? 'border-brand/30 bg-brand/10 text-brand' : 'border-transparent text-mute hover:text-ink')}><Icon size={15} /></button>)}</div>
         </div>
       </Card>
-      {err && <div role="alert" className="mb-4 flex items-center gap-2 rounded-lg border border-down/30 bg-down/10 p-3 text-sm text-down"><AlertTriangle size={15} />{err}</div>}
+      {err && <div role="alert" className="mb-4 flex items-center gap-2 rounded-md border border-down/30 bg-down/10 p-3 text-[13px] text-down"><AlertTriangle size={15} />{err}</div>}
 
       {liveLoading && !liveStrategies.length ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{[0, 1, 2].map(i => <CardSkeleton key={i} />)}</div>
         : liveError ? <ErrorState title="Could not load strategies" body={liveError} onRetry={refreshLive} />
@@ -87,19 +87,19 @@ export default function MyStrategies() {
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             <AnimatePresence>
               {list.map((s, i) => (
-                <motion.div layout key={s.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: 0.95 }} transition={{ delay: i * 0.04 }} className="surface flex flex-col p-5 transition hover:border-brand/40">
+                <motion.div layout="position" key={s.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: 0.95 }} transition={{ delay: i * 0.04 }} className="surface lift flex flex-col p-5">
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0"><div className="mb-2 flex items-center gap-2">{badge(s)}<Badge>{s.category}</Badge></div><h3 className="truncate text-base font-semibold">{s.name}</h3></div>{menu(s)}
+                    <div className="min-w-0"><div className="mb-3 flex flex-wrap items-center gap-2">{badge(s)}<span className="eyebrow">{s.category}</span></div><h3 className="truncate text-[15px] font-semibold" title={s.name}>{s.name}</h3></div>{menu(s)}
                   </div>
-                  <p className="mt-1.5 line-clamp-2 min-h-[2rem] text-xs text-mute">{s.description || 'No description'}</p>
-                  <div className="mt-3 flex items-center gap-1.5 text-xs text-mute"><FileText size={13} className="text-down" /><span className="truncate">{s.pdf_filename ?? 'No PDF'}</span></div>
-                  {s.status === 'failed' && s.extraction_error && <p className="mt-2 text-xs text-down">{s.extraction_error}</p>}
-                  <div className="mt-4 grid grid-cols-2 gap-2 rounded-lg bg-elev/50 p-3 text-center">
-                    <div><div className="num text-lg font-semibold">{s.rule_count}</div><div className="text-[10px] uppercase tracking-wider text-mute">Rules</div></div>
-                    <div><div className="num text-lg font-semibold">{s.page_count ?? '—'}</div><div className="text-[10px] uppercase tracking-wider text-mute">PDF pages</div></div>
-                  </div>
-                  <div className="mt-3 flex justify-between text-[11px] text-mute"><span>Created {fmtDate(s.created_at)}</span><span>Modified {fmtDate(s.updated_at)}</span></div>
-                  <button className={cn('btn-ghost mt-4 w-full', s.status !== 'confirmed' && 'opacity-60')} onClick={() => analyze(s)}><Play size={14} />Start analysis</button>
+                  <p className="mt-1.5 line-clamp-2 min-h-[2.4rem] text-xs leading-relaxed text-mute">{s.description || 'No description'}</p>
+                  <div className="mb-4 mt-3 flex items-center gap-1.5 text-[11px] text-mute"><FileText size={13} className="shrink-0 text-brand" /><span className="num truncate" title={s.pdf_filename ?? undefined}>{s.pdf_filename ?? 'No PDF'}</span></div>
+                  {s.status === 'failed' && s.extraction_error && <p className="mb-4 text-xs leading-relaxed text-down">{s.extraction_error}</p>}
+                  <dl className="well mt-auto grid grid-cols-[0.8fr_1.2fr_1.5fr] divide-x divide-hair">
+                    {([['Rules', s.rule_count, undefined], ['PDF pages', s.page_count ?? 'n/a', undefined], ['Updated', fmtDate(s.updated_at), `Created ${fmtDate(s.created_at)}`]] as const).map(([k, v, tip]) => (
+                      <div key={k} className="min-w-0 px-2.5 py-2.5" title={tip}><dt className="eyebrow whitespace-nowrap !text-[9px] !tracking-[0.08em]">{k}</dt><dd className="num mt-2 whitespace-nowrap text-xs font-medium">{v}</dd></div>
+                    ))}
+                  </dl>
+                  <button className={cn('mt-3 w-full', s.status === 'confirmed' ? 'btn-gold' : 'btn-ghost !py-2.5 !text-mute')} onClick={() => analyze(s)}><Play size={14} />Start Analysis / Backtest</button>
                 </motion.div>
               ))}
             </AnimatePresence>
@@ -107,9 +107,9 @@ export default function MyStrategies() {
         ) : (
           <Card pad={false} className="overflow-x-auto">
             <table className="w-full">
-              <thead className="border-b border-line bg-panel/60"><tr>{['Strategy', 'PDF', 'Rules', 'Created', 'Modified', 'Status', ''].map(h => <th key={h} className="th">{h}</th>)}</tr></thead>
-              <tbody className="divide-y divide-line/60">{list.map(s => (
-                <tr key={s.id} className="hover:bg-elev/40"><td className="td"><div className="font-semibold">{s.name}</div><div className="text-xs text-mute">{s.category}</div></td><td className="td text-mute">{s.pdf_filename}</td><td className="td num">{s.rule_count}</td><td className="td num text-mute">{fmtDate(s.created_at)}</td><td className="td num text-mute">{fmtDate(s.updated_at)}</td><td className="td">{badge(s)}</td><td className="td">{menu(s)}</td></tr>
+              <thead className="border-b border-hair bg-well"><tr>{['Strategy', 'PDF', 'Rules', 'Created', 'Modified', 'Status', ''].map(h => <th key={h} className="th">{h}</th>)}</tr></thead>
+              <tbody className="rows divide-y divide-hair">{list.map(s => (
+                <tr key={s.id} className="!cursor-default"><td className="td"><div className="max-w-[260px] truncate font-semibold" title={s.name}>{s.name}</div><div className="text-xs text-mute">{s.category}</div></td><td className="td num max-w-[220px] truncate text-mute" title={s.pdf_filename ?? undefined}>{s.pdf_filename}</td><td className="td num">{s.rule_count}</td><td className="td num text-mute">{fmtDate(s.created_at)}</td><td className="td num text-mute">{fmtDate(s.updated_at)}</td><td className="td">{badge(s)}</td><td className="td">{menu(s)}</td></tr>
               ))}</tbody>
             </table>
           </Card>
@@ -120,7 +120,7 @@ export default function MyStrategies() {
           <div className="space-y-5">
             <p className="text-sm text-mute">{viewing.description || 'No description'}</p>
             <div className="space-y-3">{viewing.extracted_rules.map((r, i) => <RuleCard key={r.id} rule={r} index={i} readOnly />)}</div>
-            <button className="btn-primary w-full" onClick={() => { analyze(viewing); setViewing(null) }}><Play size={15} />Start analysis</button>
+            <button className="btn-primary w-full" onClick={() => { analyze(viewing); setViewing(null) }}><Play size={15} />Start Analysis / Backtest</button>
           </div>
         )}
       </Drawer>

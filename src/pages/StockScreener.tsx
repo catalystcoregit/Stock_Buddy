@@ -59,7 +59,7 @@ export default function StockScreener() {
     <div className="space-y-6">
       <PageHeader title="Stock Search" sub="Search any listed symbol covered by your market-data plan, select it, and inspect real historical prices." actions={<Badge tone="cyan"><Database size={11} />Twelve Data</Badge>} />
       <Card glow className="!overflow-visible">
-        <div className="relative"><Search size={20} className="absolute left-4 top-1/2 -translate-y-1/2 text-brand" /><input className="input !py-3.5 !pl-12 !text-base" placeholder="Search by company name or ticker — e.g. “Reliance” or “TCS”" value={q} onChange={e => setQ(e.target.value)} aria-label="Search stocks" /></div>
+        <div className="relative"><Search size={20} className="absolute left-4 top-1/2 -translate-y-1/2 text-brand" /><input className="input !py-3.5 !pl-12 !text-base" placeholder="Search by company name or ticker: e.g. “Reliance” or “TCS”" value={q} onChange={e => setQ(e.target.value)} aria-label="Search stocks" /></div>
         {recent.length > 0 && <div className="mt-4"><div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-mute"><Clock size={12} />Recently selected</div><div className="flex flex-wrap gap-2">{recent.map(s => <button key={key(s)} onClick={() => choose(s)} className="rounded-md border border-line bg-elev/40 px-3 py-1 text-xs font-semibold hover:border-brand/50">{key(s)}</button>)}</div></div>}
       </Card>
 

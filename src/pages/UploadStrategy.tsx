@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion'
 import { AlertTriangle, ArrowRight, Check, CheckCircle2, Edit3, FileText, Loader2, Plus, RefreshCw, ScanText, Trash2, UploadCloud, X } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { api, ApiError, type ExtractedStrategy, type FileValidation, type ServerRule } from '../lib/api'
-import { blankRule, compareMetrics, defaultPeriod, metricLabel, opText, parameterMetrics, ruleCondition, ruleOption, ruleTitle, ruleValue, typeLabel } from '../lib/rules'
+import { blankRule, compareMetrics, defaultPeriod, metricLabel, opText, parameterMetrics, ruleAccent, ruleCondition, ruleFormula, ruleOption, ruleTitle, ruleTypeName, ruleValue, typeLabel } from '../lib/rules'
 import { Badge, Card, CardHeader, EmptyState, Field, PageHeader, ProgressBar, Select } from '../components/ui/primitives'
 import { ConfirmDialog, Modal } from '../components/ui/overlays'
 import { cn } from '../lib/utils'
@@ -17,13 +17,15 @@ export const CATEGORIES = ['Hybrid', 'Momentum', 'Mean Reversion', 'Technical', 
 
 function Stepper({ current }: { current: number }) {
   return (
-    <ol className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
+    <ol className="surface mb-6 grid grid-cols-4 px-2 py-4 sm:px-5" aria-label="Progress">
       {steps.map((s, i) => {
         const done = i < current, active = i === current
         return (
-          <li key={s} className={cn('flex items-center gap-3 rounded-xl border p-3.5 transition', active ? 'border-brand/60 bg-brand/10' : done ? 'border-line bg-card' : 'border-line bg-card/40')}>
-            <span className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold', done ? 'bg-up/15 text-up' : active ? 'bg-accent text-white' : 'bg-elev text-mute')}>{done ? <Check size={15} /> : i + 1}</span>
-            <div><div className="text-[10px] font-semibold uppercase tracking-wider text-mute">Step {i + 1}</div><div className="text-sm font-semibold">{s}</div></div>
+          <li key={s} aria-current={active ? 'step' : undefined} className="relative flex flex-col items-center gap-2.5 px-1 text-center sm:items-start sm:pr-4 sm:text-left">
+            {i < steps.length - 1 && <span aria-hidden className="absolute left-1/2 top-[13px] h-px w-full bg-line sm:left-7"><span className={cn('block h-full bg-gradient-to-r from-brand to-brand/60 transition-[width] duration-500', done ? 'w-full' : 'w-0')} /></span>}
+            {active && <span aria-hidden className="absolute -top-[17px] left-0 right-6 h-px bg-gradient-to-r from-brand via-brand/60 to-transparent shadow-[0_0_14px_1px_rgb(var(--brand)/0.55)]" />}
+            <span className={cn('num relative flex h-7 w-7 items-center justify-center rounded-md border text-xs font-medium transition-colors', done ? 'border-brand/50 bg-panel text-brand' : active ? 'border-transparent bg-gold text-onaccent' : 'border-line bg-panel text-mute')}>{done ? <Check size={14} /> : i + 1}</span>
+            <div><div className="eyebrow hidden sm:block">{done ? 'Complete' : active ? 'In progress' : `Step ${i + 1}`}</div><div className={cn('text-[11px] font-semibold leading-tight sm:mt-1.5 sm:text-[13px]', active || done ? 'text-ink' : 'text-mute')}>{s}</div></div>
           </li>
         )
       })}
@@ -31,31 +33,34 @@ function Stepper({ current }: { current: number }) {
   )
 }
 
+const strip = { cyan: 'bg-cyan', brand: 'bg-brand', down: 'bg-down', up: 'bg-up', warn: 'bg-warn' } as const
+const ruleInk = { cyan: 'text-cyan', brand: 'text-brand', down: 'text-down', up: 'text-up', warn: 'text-warn' } as const
 export function RuleCard({ rule, onEdit, onDelete, onAck, index = 0, readOnly }: { rule: ServerRule; onEdit?: () => void; onDelete?: () => void; onAck?: (b: boolean) => void; index?: number; readOnly?: boolean }) {
   const needsAck = rule.ambiguous && !rule.user_acknowledged
+  const accent = ruleAccent(rule)
   return (
-    <motion.div layout initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: 0.95 }} transition={{ delay: Math.min(index, 8) * 0.05 }} className={cn('surface p-4', needsAck && 'border-warn/50')}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2 text-[10px] font-semibold uppercase tracking-wider text-mute">Rule {index + 1}<Badge tone={rule.rule_type === 'entry' ? 'up' : rule.rule_type === 'stop_loss' ? 'down' : rule.rule_type === 'target' ? 'cyan' : 'brand'}>{typeLabel[rule.rule_type]}</Badge></div>
-          <h4 className="mt-1.5 text-[15px] font-semibold">{ruleTitle(rule)}</h4>
-        </div>
-        <Badge tone={rule.metric === 'unsupported' ? 'down' : needsAck ? 'warn' : 'up'} dot>{rule.metric === 'unsupported' ? 'Unsupported' : needsAck ? 'Needs review' : 'Valid'}</Badge>
+    <motion.div layout="position" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ delay: Math.min(index, 8) * 0.04 }} className={cn('surface lift flex flex-col overflow-hidden py-4 pl-5 pr-4', needsAck && 'border-warn/40')}>
+      <span aria-hidden className={cn('absolute inset-y-0 left-0 w-[3px]', strip[accent])} />
+      <div className="flex items-center justify-between gap-3">
+        <div className="eyebrow flex items-center gap-2"><span className="num">{String(index + 1).padStart(2, '0')}</span><span className={ruleInk[accent]}>{ruleTypeName(rule)}</span></div>
+        <Badge tone={rule.metric === 'unsupported' ? 'down' : needsAck ? 'warn' : 'neutral'} dot>{rule.metric === 'unsupported' ? 'Unsupported' : needsAck ? 'Needs review' : 'Valid'}</Badge>
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-3 rounded-lg bg-elev/50 p-3">
-        <div><div className="text-[11px] text-mute">Condition</div><div className="text-sm font-semibold">{ruleCondition(rule)}</div></div>
-        <div><div className="text-[11px] text-mute">Required value</div><div className="num text-sm font-semibold">{ruleValue(rule)}</div></div>
-      </div>
-      <p className="mt-3 border-l-2 border-brand/40 pl-3 text-xs italic text-mute">“{rule.original_text}” <span className="not-italic">{rule.source_page ? `— p.${rule.source_page}` : ''}</span></p>
-      <div className="mt-2 text-[11px] text-mute">Extraction confidence <b className="num text-ink">{Math.round(rule.confidence * 100)}%</b></div>
+      <h4 className="mt-3 text-sm font-semibold">{ruleTitle(rule)}</h4>
+      <code className="well mt-2.5 block break-words px-3 py-2.5 text-xs font-medium leading-relaxed text-ink">{ruleFormula(rule)}</code>
+      <dl className="mt-3 grid grid-cols-2 gap-3 text-xs">
+        <div><dt className="text-[11px] text-mute">Condition</dt><dd className="mt-0.5 font-medium">{ruleCondition(rule)}</dd></div>
+        <div><dt className="text-[11px] text-mute">Required value</dt><dd className="num mt-0.5 font-medium">{ruleValue(rule)}</dd></div>
+      </dl>
+      <p className="mt-3 border-t border-hair pt-3 text-xs leading-relaxed text-mute">“{rule.original_text}”</p>
+      <div className="mt-2 flex flex-wrap justify-between gap-2 text-[11px] text-mute"><span>Extraction confidence <span className="num text-ink">{Math.round(rule.confidence * 100)}%</span></span>{rule.source_page ? <span className="num">p. {rule.source_page}</span> : null}</div>
       {rule.ambiguous && (
-        <div className="mt-2 rounded-lg border border-warn/30 bg-warn/10 p-2.5 text-xs text-warn">
+        <div className="mt-3 rounded-md border border-warn/25 bg-warn/[0.07] p-2.5 text-xs leading-relaxed text-warn">
           <div className="flex items-start gap-1.5"><AlertTriangle size={13} className="mt-0.5 shrink-0" />{rule.ambiguity_note || 'This rule is ambiguous.'}</div>
           {!readOnly && rule.metric !== 'unsupported' && <label className="mt-2 flex cursor-pointer items-center gap-2 font-semibold text-ink"><input type="checkbox" checked={!!rule.user_acknowledged} onChange={e => onAck?.(e.target.checked)} />I reviewed this rule and it is correct</label>}
         </div>
       )}
       {!readOnly && (
-        <div className="mt-3 flex gap-2">
+        <div className="mt-auto flex gap-2 pt-3">
           <button className="btn-ghost !px-3 !py-1.5 !text-xs" onClick={onEdit}><Edit3 size={13} />Edit</button>
           <button className="btn-ghost !px-3 !py-1.5 !text-xs hover:!border-down/50 hover:!text-down" onClick={onDelete}><Trash2 size={13} />Delete</button>
         </div>
@@ -110,7 +115,7 @@ export function RuleEditor({ rule, onClose, onSave }: { rule: ServerRule | null;
               {r.rule_type === 'exit' && <Select label="Sell at" value={ruleOption(r, 'fill') ?? 'next'} onChange={v => setR(withOption(r, 'fill', v === 'close' ? 'close' : null))} options={[{ value: 'next', label: 'Next session open' }, { value: 'close', label: 'Same day close' }]} />}
             </div>
           </>)}
-          <div className="rounded-lg border border-line bg-elev/30 p-3 text-xs"><div className="mb-1 font-semibold text-mute">Original text from your document (cannot be edited)</div><p className="italic">“{r.original_text}”</p></div>
+          <div className="well p-3 text-xs leading-relaxed"><div className="eyebrow mb-2">Original text / read only</div><p>“{r.original_text}”</p></div>
         </div>
       )}
     </Modal>
@@ -195,36 +200,36 @@ export default function UploadStrategy() {
 
   return (
     <div>
-      <PageHeader eyebrow="Step-by-step" title="Upload Strategy" sub="Upload a PDF of your rules. The text is extracted and converted to structured rules for you to review — nothing is used until you confirm it." />
-      <Stepper current={stepIdx} />
-      {error && <div role="alert" className="mb-4 flex items-start gap-2 rounded-lg border border-down/30 bg-down/10 p-3.5 text-sm text-down"><AlertTriangle size={16} className="mt-0.5 shrink-0" /><div className="flex-1">{error}</div><button onClick={() => setError(null)} aria-label="Dismiss"><X size={14} /></button></div>}
+      <PageHeader eyebrow="Module 01 / Strategy intake" title="Upload Strategy" sub="Upload a PDF of your rules. The text is extracted and converted to structured rules for you to review. Nothing is used until you confirm it." />
+      <Stepper current={phase === 'saved' ? steps.length : stepIdx} />
+      {error && <div role="alert" className="mb-4 flex items-start gap-2 rounded-md border border-down/30 bg-down/10 p-3.5 text-[13px] text-down"><AlertTriangle size={16} className="mt-0.5 shrink-0" /><div className="flex-1">{error}</div><button onClick={() => setError(null)} aria-label="Dismiss"><X size={14} /></button></div>}
 
       <div className="grid gap-6 xl:grid-cols-5">
         <div className="space-y-6 xl:col-span-2">
           <Card>
-            <CardHeader title="1 · PDF document" sub={`Accepted: .pdf, .docx, .txt · Max ${MAX_MB} MB · must contain selectable text`} />
+            <CardHeader eyebrow="Source" title="Strategy document" sub={`PDF, DOCX or TXT · max ${MAX_MB} MB · must contain selectable text`} />
             <AnimatePresence mode="wait">
               {!file ? (
                 <motion.div key="drop" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
                   <div onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={e => { e.preventDefault(); setDrag(false); pick(e.dataTransfer.files[0]) }}
                     onClick={() => inputRef.current?.click()} role="button" tabIndex={0} onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && inputRef.current?.click()}
-                    className={cn('cursor-pointer rounded-xl border border-dashed p-8 text-center transition', drag ? 'border-brand bg-brand/10' : 'border-line hover:border-brand/60 hover:bg-brand/5')}>
-                    <div className="relative mx-auto mb-4 flex h-20 w-16 items-center justify-center rounded-lg border border-line bg-elev"><FileText size={30} className="text-down" /><span className="absolute -bottom-2 -right-3 flex h-8 w-8 items-center justify-center rounded-full bg-accent text-white"><UploadCloud size={15} /></span></div>
-                    <p className="font-semibold">Drag & drop your strategy PDF</p>
-                    <p className="mt-1 text-xs text-mute">or click to browse · PDF, DOCX or TXT · up to {MAX_MB} MB</p>
-                    <button className="btn-primary mt-5" onClick={e => { e.stopPropagation(); inputRef.current?.click() }}><UploadCloud size={16} />Choose PDF</button>
+                    data-drag={drag} className="dropzone px-6 py-9">
+                    <div className="mx-auto mb-5 flex h-12 w-12 items-center justify-center rounded-lg border border-brand/25 bg-brand/[0.07] text-brand"><UploadCloud size={22} /></div>
+                    <p className="text-sm font-semibold">{drag ? 'Release to add this file' : 'Drop your strategy PDF here'}</p>
+                    <p className="mt-1.5 text-xs text-mute">or click to browse this computer</p>
+                    <button className="btn-primary mt-5" onClick={e => { e.stopPropagation(); inputRef.current?.click() }}><FileText size={15} />Choose PDF</button>
                   </div>
                   <input ref={inputRef} type="file" accept=".pdf,.docx,.txt" hidden onChange={e => pick(e.target.files?.[0])} />
-                  {fileErr && <div role="alert" className="mt-3 flex items-center gap-2 rounded-lg border border-down/30 bg-down/10 p-3 text-sm text-down"><AlertTriangle size={15} />{fileErr}</div>}
+                  {fileErr && <div role="alert" className="mt-3 flex items-center gap-2 rounded-md border border-down/30 bg-down/10 p-3 text-sm text-down"><AlertTriangle size={15} />{fileErr}</div>}
                 </motion.div>
               ) : (
                 <motion.div key="file" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
-                  <div className="flex items-center gap-3 rounded-xl border border-line bg-elev/40 p-3.5">
-                    <div className="flex h-12 w-10 items-center justify-center rounded-md bg-down/15 text-down"><FileText size={22} /></div>
-                    <div className="min-w-0 flex-1"><div className="truncate text-sm font-semibold">{file.name}</div><div className="num text-xs text-mute">{sz(file.size)}</div></div>
-                    {phase === 'uploading' || phase === 'extracting' ? <Loader2 size={18} className="animate-spin text-brand" /> : <CheckCircle2 size={18} className="text-up" />}
+                  <div className="well flex items-center gap-3.5 p-3.5">
+                    <div className="flex h-11 w-9 shrink-0 items-center justify-center rounded border border-brand/25 bg-brand/[0.07] text-brand"><FileText size={18} /></div>
+                    <div className="min-w-0 flex-1"><div className="truncate text-[13px] font-semibold" title={file.name}>{file.name}</div><div className="num mt-1 text-[11px] text-mute">{[file.name.split('.').pop()?.toUpperCase(), sz(file.size), validation?.pageCount ? `${validation.pageCount} page${validation.pageCount === 1 ? '' : 's'}` : null].filter(Boolean).join(' / ')}</div></div>
+                    {phase === 'uploading' || phase === 'extracting' ? <Loader2 size={18} className="animate-spin text-brand" /> : <CheckCircle2 size={18} className="shrink-0 text-brand" />}
                   </div>
-                  {(phase === 'uploading' || phase === 'extracting') && <div className="mt-3"><div className="mb-1 text-xs text-mute">{phase === 'uploading' ? 'Checking and saving the file…' : 'Extracting rules with AI (usually a few seconds)…'}</div><ProgressBar value={phase === 'uploading' ? 35 : 80} /></div>}
+                  {(phase === 'uploading' || phase === 'extracting') && <div className="mt-3"><div className="mb-2 text-xs text-mute">{phase === 'uploading' ? 'Checking and saving the file…' : 'Extracting rules with AI (usually a few seconds)…'}</div><ProgressBar value={phase === 'uploading' ? 35 : 80} /></div>}
                   {(phase === 'ready' || phase === 'review' || phase === 'saved') && (
                     <div className="mt-3 flex gap-2">
                       <button className="btn-ghost flex-1 !text-xs" onClick={() => { reset(); setTimeout(() => inputRef.current?.click(), 0) }}><RefreshCw size={13} />Replace</button>
@@ -237,7 +242,7 @@ export default function UploadStrategy() {
           </Card>
 
           <Card>
-            <CardHeader title="Strategy details" />
+            <CardHeader eyebrow="Metadata" title="Strategy details" />
             <div className="space-y-4">
               <Field label="Strategy name"><input className="input" value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Quality Value Screen" disabled={phase === 'saved'} maxLength={160} /></Field>
               <Select label="Category" value={cat} onChange={setCat} options={CATEGORIES} />
@@ -247,44 +252,44 @@ export default function UploadStrategy() {
           </Card>
 
           <Card>
-            <CardHeader title="PDF validation" />
-            {checks.length === 0 ? <p className="py-4 text-center text-sm text-mute">Select a PDF to see validation checks.</p> : (
-              <ul className="space-y-1">{checks.map(c => (
-                <li key={c.label} className="flex items-center justify-between gap-3 rounded-lg px-2 py-2.5 text-sm"><span className="flex shrink-0 items-center gap-2.5">{c.status === 'pass' ? <CheckCircle2 size={15} className="text-up" /> : c.status === 'pending' ? (c.value.endsWith('…') ? <Loader2 size={15} className="animate-spin text-brand" /> : <span className="h-3.5 w-3.5 rounded-full border border-line" />) : <AlertTriangle size={15} className={c.status === 'fail' ? 'text-down' : 'text-warn'} />}{c.label}</span><span className="num text-right text-xs text-mute">{c.value}</span></li>
-              ))}{validation?.warnings.map(w => <li key={w} className="px-2 text-xs text-warn">{w}</li>)}</ul>
+            <CardHeader eyebrow="Pre-flight" title="PDF validation" right={checks.length > 0 && <span className="num text-[11px] text-mute">{checks.filter(c => c.status === 'pass').length}/{checks.length} passed</span>} />
+            {checks.length === 0 ? <p className="well px-4 py-6 text-center text-xs text-mute">Select a PDF to see validation checks.</p> : (
+              <ul className="divide-y divide-hair">{checks.map(c => (
+                <li key={c.label} className="flex items-center justify-between gap-3 py-2.5 text-[13px]"><span className="flex shrink-0 items-center gap-2.5">{c.status === 'pass' ? <CheckCircle2 size={15} className="text-up" /> : c.status === 'pending' ? (c.value.endsWith('…') ? <Loader2 size={15} className="animate-spin text-brand" /> : <span className="h-3.5 w-3.5 rounded-sm border border-line" />) : <AlertTriangle size={15} className={c.status === 'fail' ? 'text-down' : 'text-warn'} />}{c.label}</span><span className="flex min-w-0 items-center gap-2.5"><span className="num min-w-0 break-words text-right text-[11px] text-mute">{c.value}</span>{c.status !== 'pending' && <span className={cn('num w-9 shrink-0 rounded-sm border py-px text-center text-[9px] font-medium', c.status === 'pass' ? 'border-up/25 text-up' : c.status === 'warn' ? 'border-warn/30 text-warn' : 'border-down/30 text-down')}>{c.status.toUpperCase()}</span>}</span></li>
+              ))}{validation?.warnings.map(w => <li key={w} className="py-2.5 text-xs leading-relaxed text-warn">{w}</li>)}</ul>
             )}
           </Card>
         </div>
 
         <div className="xl:col-span-3">
           <Card className="min-h-[420px]">
-            <CardHeader title="2 · Extracted rules" sub={rules.length ? `${rules.length} rules · edit, delete or acknowledge before confirming` : 'Rules appear here after extraction'}
+            <CardHeader eyebrow="Rule book" title="Extracted rules" sub={rules.length ? `${rules.length} rules · edit, delete or acknowledge before confirming` : 'Rules appear here after extraction'}
               right={phase === 'review' && <button className="btn-ghost !text-xs" onClick={() => setAdding(blankRule())}><Plus size={14} />Add rule</button>} />
             {phase === 'extracting' && <div className="grid gap-3 sm:grid-cols-2">{[0, 1, 2, 3].map(i => <div key={i} className="surface space-y-2 p-4"><div className="skeleton h-4 w-1/3" /><div className="skeleton h-5 w-2/3" /><div className="skeleton h-12" /></div>)}</div>}
             {(phase === 'idle' || phase === 'ready' || phase === 'uploading') && <EmptyState icon={<ScanText size={26} />} title="No rules yet" body="Upload a PDF and the rules found in it will appear here as editable cards." />}
             {(phase === 'review' || phase === 'saved') && (<>
               {found.length > 1 && (
                 <div className="mb-4">
-                  <p className="mb-2 text-xs text-mute">This document holds {found.length} strategies. Each one is saved and tested separately.</p>
+                  <p className="mb-2.5 text-xs text-mute">This document holds <span className="num text-ink">{found.length}</span> strategies. Each one is saved and tested separately.</p>
                   <div className="flex flex-wrap gap-2" role="group" aria-label="Strategies in this document">{found.map(s => (
-                    <button key={s.id} disabled={saving} aria-pressed={s.id === sid} onClick={() => open(s)} className={cn('flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-left text-xs font-semibold transition', s.id === sid ? 'border-brand/60 bg-brand/10' : 'border-line text-mute hover:text-ink')}>{s.confirmed && <Check size={13} className="text-up" />}{s.id === sid ? name : s.name}</button>
+                    <button key={s.id} disabled={saving} aria-pressed={s.id === sid} onClick={() => open(s)} className={cn('flex items-center gap-1.5 rounded-md border px-3 py-2 text-left text-xs font-medium transition', s.id === sid ? 'border-brand/50 bg-brand/10 text-ink' : 'border-hair bg-well text-mute hover:border-brand/30 hover:text-ink')}>{s.confirmed && <Check size={13} className="text-brand" />}{s.id === sid ? name : s.name}</button>
                   ))}</div>
                 </div>
               )}
-              {info?.warnings.map(w => <div key={w} className="mb-3 rounded-lg border border-warn/30 bg-warn/10 p-3 text-xs text-warn">{w}</div>)}
+              {info?.warnings.map(w => <div key={w} className="mb-3 rounded-md border border-warn/25 bg-warn/[0.07] p-3 text-xs leading-relaxed text-warn">{w}</div>)}
               <div key={sid} className="grid gap-3 sm:grid-cols-2">
                 <AnimatePresence>{rules.map((r, i) => <RuleCard key={r.id ?? `n${i}-${r.original_text.slice(0, 12)}`} rule={r} index={i} readOnly={phase === 'saved'} onEdit={() => setEditing(i)} onDelete={() => setDeleting(i)} onAck={b => upd(i, { user_acknowledged: b })} />)}</AnimatePresence>
                 {rules.length === 0 && <div className="sm:col-span-2"><EmptyState title="No rules found" body="The AI found no trading rules in this PDF. Add rules manually or upload a different document." /></div>}
               </div>
               {phase === 'review' && (
-                <div className="mt-5 flex flex-wrap items-center justify-end gap-3 border-t border-line pt-4">
+                <div className="mt-5 flex flex-wrap items-center justify-end gap-3 border-t border-hair pt-4">
                   {unreviewed > 0 && <span className="mr-auto text-xs text-warn">{unreviewed} rule(s) still need your review</span>}
                   <button className="btn-ghost" disabled={saving} onClick={() => save(false)}>Save draft</button>
                   <button className="btn-primary" disabled={saving || rules.length === 0 || unreviewed > 0} onClick={() => save(true)}>{saving ? <Loader2 size={15} className="animate-spin" /> : null}Confirm rules<ArrowRight size={15} /></button>
                 </div>
               )}
               {phase === 'saved' && (
-                <div className="mt-5 flex flex-wrap items-center gap-3 rounded-xl border border-up/30 bg-up/10 p-4"><CheckCircle2 className="text-up" /><div className="flex-1 text-sm"><b>Rules confirmed and saved.</b> This strategy is ready for backtesting.</div><Link to="/backtest" className="btn-primary">Backtest it<ArrowRight size={15} /></Link>{nextOpen ? <button className="btn-ghost" onClick={() => open(nextOpen)}>Review next strategy</button> : <button className="btn-ghost" onClick={reset}>Upload another</button>}</div>
+                <div className="mt-5 flex flex-wrap items-center gap-3 rounded-lg border border-brand/30 bg-brand/[0.07] p-4"><CheckCircle2 size={20} className="text-brand" /><div className="min-w-[200px] flex-1 text-[13px]"><b>Rules confirmed and saved.</b> This strategy is ready for backtesting.</div><Link to="/backtest" className="btn-primary">Backtest it<ArrowRight size={15} /></Link>{nextOpen ? <button className="btn-ghost" onClick={() => open(nextOpen)}>Review next strategy</button> : <button className="btn-ghost" onClick={reset}>Upload another</button>}</div>
               )}
             </>)}
           </Card>
