@@ -22,6 +22,7 @@ export default {
         up: token('up'),
         down: token('down'),
         warn: token('warn'),
+        filter: token('filter'),
         hair: 'var(--hair)',
         well: 'var(--well)',
       },

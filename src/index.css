@@ -19,6 +19,8 @@
   --up: 34 197 94;        /* #22C55E profit only */
   --down: 244 63 94;      /* #F43F5E loss only */
   --warn: 245 158 11;     /* #F59E0B needs attention */
+  --filter: 216 180 106;  /* filter rules */
+  --mark: linear-gradient(135deg, #E5C882 0%, #C59B49 100%);   /* active navigation item */
   --gold: linear-gradient(135deg, #E5C882 0%, #C59B49 100%);
   --surface: linear-gradient(180deg, rgba(21, 32, 51, 0.88) 0%, rgba(11, 17, 28, 0.96) 100%);
   --frost: linear-gradient(180deg, rgba(21, 32, 51, 0.94) 0%, rgba(11, 17, 28, 0.97) 100%);
@@ -34,33 +36,41 @@
   --shadow-pop: 0 16px 40px -16px rgb(0 0 0 / 0.7);
   color-scheme: dark;
 }
+/* ---------- Ukiyo-e bright theme: washi paper, sumi ink and woodblock pigments ---------- */
 [data-theme='light'] {
-  --bg: 243 243 240;
-  --panel: 250 250 248;
-  --card: 255 255 255;
-  --elev: 236 236 232;
-  --line: 218 218 212;
-  --ink: 17 21 29;
-  --mute: 86 95 110;
-  --brand: 133 94 28;
-  --accent: 216 180 106;
-  --onaccent: 11 17 28;
-  --cyan: 51 92 143;
-  --up: 4 120 87;
-  --down: 190 24 60;
-  --warn: 161 84 8;
-  --surface: linear-gradient(180deg, #ffffff 0%, #fcfcfa 100%);
-  --frost: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(250, 250, 248, 0.97) 100%);
-  --hair: rgba(17, 21, 29, 0.1);
-  --well: rgba(17, 21, 29, 0.035);
-  --grid: rgba(17, 21, 29, 0.08);
-  --edge: linear-gradient(90deg, transparent 5%, rgba(164, 120, 45, 0.45) 35%, rgba(3, 105, 161, 0.25) 65%, transparent 95%);
-  --edge-on: linear-gradient(90deg, transparent 5%, rgba(133, 94, 28, 0.6) 50%, transparent 95%);
-  --hero: rgba(30, 58, 95, 0.1);
-  --wash-a: rgba(30, 58, 95, 0.07);
-  --wash-b: rgba(212, 175, 114, 0.12);
-  --shadow-card: 0 1px 2px rgb(17 21 29 / 0.05), 0 8px 20px -16px rgb(17 21 29 / 0.2);
-  --shadow-pop: 0 20px 48px -14px rgb(17 21 29 / 0.28);
+  --bg: 244 239 230;      /* #F4EFE6 aged washi canvas */
+  --panel: 247 243 234;
+  --card: 246 242 232;    /* solid stand-in for the kinari gradient */
+  --elev: 232 224 208;
+  --line: 211 203 187;
+  --ink: 28 27 24;        /* #1C1B18 sumi charcoal */
+  --mute: 94 90 80;       /* #5E5A50 warm stone slate */
+  --brand: 27 59 95;      /* #1B3B5F prussian indigo */
+  --accent: 27 59 95;
+  --onaccent: 250 247 240;
+  --cyan: 27 59 95;       /* aizome indigo: neutral data */
+  --up: 31 110 74;        /* #1F6E4A matsu-iro, pine */
+  --down: 200 62 43;      /* #C83E2B shu-iro, hanko vermilion */
+  --warn: 184 125 36;     /* #B87D24 yamabuki, gilt ochre */
+  --filter: 184 125 36;
+  /* The same pigments ground darker, for small text on paper (WCAG AA). */
+  --down-ink: 148 38 24;
+  --warn-ink: 125 79 16;
+  --equity: #1B3B5F;
+  --mark: #C83E2B;
+  --gold: linear-gradient(135deg, #1E446D 0%, #132B47 100%);
+  --surface: linear-gradient(180deg, #FAF7F0 0%, #F2ECE0 100%);
+  --frost: linear-gradient(180deg, #FBF8F2 0%, #F5F0E5 100%);
+  --hair: rgba(28, 27, 24, 0.14);
+  --well: rgba(28, 27, 24, 0.03);
+  --grid: rgba(28, 27, 24, 0.08);
+  --edge: linear-gradient(90deg, transparent, transparent);
+  --edge-on: linear-gradient(90deg, transparent 4px, #1B3B5F 14px, #1B3B5F calc(100% - 14px), transparent calc(100% - 4px));
+  --wash-a: rgba(27, 59, 95, 0.08);
+  --wash-b: rgba(196, 138, 58, 0.09);
+  --hero: rgba(27, 59, 95, 0.07);
+  --shadow-card: 0 1px 2px rgba(28, 27, 24, 0.05), 0 8px 24px rgba(28, 27, 24, 0.04);
+  --shadow-pop: 0 2px 4px rgba(28, 27, 24, 0.06), 0 16px 36px -10px rgba(28, 27, 24, 0.22);
   color-scheme: light;
 }
 
@@ -116,7 +126,6 @@ h1, h2, h3, h4 { font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-seri
   .input { @apply w-full rounded-md border border-hair bg-well px-3 py-2 text-[13px] text-ink outline-none transition duration-150 placeholder:text-mute/80 hover:border-mute/40 focus:border-brand/70 focus:ring-2 focus:ring-brand/15 disabled:cursor-not-allowed disabled:opacity-60; }
   /* A value set by the strategy document: recessed and deliberate, never faded. */
   .input-locked { @apply !cursor-default !border-brand/20 !text-ink !opacity-100 !ring-0; background: rgb(var(--bg) / 0.9) !important; box-shadow: inset 0 2px 6px rgb(0 0 0 / 0.35); }
-  [data-theme='light'] .input-locked { box-shadow: inset 0 1px 3px rgb(17 21 29 / 0.12); }
   .label { @apply mb-1.5 block text-xs font-medium text-mute; }
   .th { @apply whitespace-nowrap px-4 py-2.5 text-left text-[10px] font-semibold uppercase tracking-[0.1em] text-mute; }
   .td { @apply whitespace-nowrap px-4 py-3 text-[13px]; }
@@ -170,6 +179,54 @@ select option { background: rgb(var(--panel)); color: rgb(var(--ink)); }
 
 /* ---------- Hero ---------- */
 .hero { background: radial-gradient(circle at 75% 30%, var(--hero), transparent 60%), rgb(var(--bg) / 0.6); }
+
+/* ---------- Ukiyo-e bright theme: component details ---------- */
+.nav-mark { background: var(--mark); }
+[data-theme='light'] .atmosphere { background: radial-gradient(circle at 10% 0%, var(--wash-a), transparent 48%), radial-gradient(circle at 90% 6%, var(--wash-b), transparent 44%); }
+/* Paper fibre. */
+[data-theme='light'] .atmosphere::after {
+  content: ''; position: absolute; inset: 0; opacity: 0.025; pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='320'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.035 .8' numOctaves='3' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .11 0 0 0 0 .1 0 0 0 0 .09 0 0 0 2.4 -.7'/%3E%3C/filter%3E%3Crect width='320' height='320' filter='url(%23f)'/%3E%3C/svg%3E");
+}
+[data-theme='light'] .topbar { background: rgba(244, 239, 230, 0.85); backdrop-filter: blur(10px); }
+[data-theme='light'] .sidebar { background: #ECE5D8; }
+[data-theme='light'] .sidebar .text-mute\/80 { color: rgb(var(--mute)); }
+[data-theme='light'] .nav-on { background: rgba(27, 59, 95, 0.08); }
+[data-theme='light'] .scrim { background: rgba(28, 27, 24, 0.42); }
+
+[data-theme='light'] .text-down { color: rgb(var(--down-ink)); }
+[data-theme='light'] .text-warn { color: rgb(var(--warn-ink)); }
+[data-theme='light'] .text-filter { color: rgb(var(--warn-ink)); }
+[data-theme='light'] .recharts-text[fill='rgb(var(--down))'] { fill: rgb(var(--down-ink)); }
+
+/* Primary panels: one inked line along the top. */
+[data-theme='light'] .surface.gradient-border { border-top: 2px solid #1B3B5F; }
+[data-theme='light'] .surface.gradient-border::before { display: none; }
+[data-theme='light'] .hero { border-top: 2px solid #C83E2B; background: linear-gradient(180deg, #FAF7F0 0%, #F2ECE0 100%); }
+[data-theme='light'] .hero::before { display: none; }
+[data-theme='light'] .lift:hover { border-color: rgba(27, 59, 95, 0.4); }
+
+[data-theme='light'] .btn-primary { box-shadow: inset 0 0 0 1px rgba(250, 247, 240, 0.16); }
+[data-theme='light'] .btn-gold { background: #1B3B5F; border-color: #1B3B5F; color: #FAF7F0; }
+[data-theme='light'] .btn-gold:hover { background: #132B47; }
+[data-theme='light'] .input { background-color: rgba(255, 253, 248, 0.6); }
+[data-theme='light'] .toolbar .input { background-color: transparent; }
+[data-theme='light'] .input::placeholder { color: rgb(var(--mute)); }
+/* Engraved, not disabled. */
+[data-theme='light'] .input-locked { background: #EAE2D3 !important; border-color: rgba(28, 27, 24, 0.18) !important; box-shadow: inset 0 1px 3px rgba(28, 27, 24, 0.14); }
+
+[data-theme='light'] .dropzone { border-color: rgba(28, 27, 24, 0.38); }
+[data-theme='light'] .dropzone:hover { border-color: rgba(28, 27, 24, 0.6); }
+[data-theme='light'] .dropzone[data-drag='true'] { border-color: #B87D24; background: rgba(184, 125, 36, 0.12); }
+
+/* Confirmed: a small seal, square-cut and double-ruled. */
+[data-theme='light'] .stamp { border: 1px solid #C83E2B; border-radius: 2px; background: rgba(200, 62, 43, 0.05); box-shadow: inset 0 0 0 1.5px #F8F4EB, inset 0 0 0 2px rgba(200, 62, 43, 0.45); color: rgb(var(--down-ink)); padding: 3px 8px; font-size: 10px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+[data-theme='light'] .stamp > span { display: none; }
+
+[data-theme='light'] .rows > tr:nth-child(even) { background: rgba(28, 27, 24, 0.026); }
+[data-theme='light'] .rows > tr:hover { background: rgba(27, 59, 95, 0.07); }
+[data-theme='light'] .rows > tr:nth-child(even) .sticky-col { background: #F0ECE2; }
+[data-theme='light'] .rows > tr:hover .sticky-col { background: #E7E5DE; }
 
 /* ---------- Touch: every control is at least 44 x 44 below the desktop breakpoint ---------- */
 @media (max-width: 1023px) {
