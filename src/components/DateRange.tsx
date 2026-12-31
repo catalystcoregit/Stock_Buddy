@@ -28,7 +28,7 @@ export function DateRangeSelector({ value, onChange, compact }: { value: Range; 
             className={cn('num rounded border px-2 py-1 text-[11px] transition', current === l ? 'border-brand/50 bg-brand/10 text-brand' : 'border-hair text-mute hover:border-brand/40 hover:text-ink')}>{l}</button>
         ))}
       </div>
-      <div className={cn('grid gap-3', compact ? 'grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2' : 'sm:grid-cols-2')}>
+      <div className={cn('grid gap-3', compact ? 'sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2' : 'sm:grid-cols-2')}>
         <Field label="Start date"><input type="date" className="input num" value={value.start} max={value.end} onChange={e => onChange({ ...value, start: e.target.value })} /></Field>
         <Field label="End date"><input type="date" className="input num" value={value.end} min={value.start} max={iso(TODAY)} onChange={e => onChange({ ...value, end: e.target.value })} /></Field>
       </div>

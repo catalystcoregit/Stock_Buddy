@@ -6,6 +6,7 @@ import { useApp } from '../context/AppContext'
 import { api, ApiError, type ExtractedStrategy, type FileValidation, type ServerRule } from '../lib/api'
 import { blankRule, compareMetrics, defaultPeriod, metricLabel, opText, parameterMetrics, ruleAccent, ruleCondition, ruleFormula, ruleOption, ruleTitle, ruleTypeName, ruleValue, typeLabel } from '../lib/rules'
 import { Badge, Card, CardHeader, EmptyState, Field, PageHeader, ProgressBar, Select } from '../components/ui/primitives'
+import { Hero } from '../components/Hero'
 import { ConfirmDialog, Modal } from '../components/ui/overlays'
 import { cn } from '../lib/utils'
 
@@ -17,19 +18,22 @@ export const CATEGORIES = ['Hybrid', 'Momentum', 'Mean Reversion', 'Technical', 
 
 function Stepper({ current }: { current: number }) {
   return (
-    <ol className="surface mb-6 grid grid-cols-4 px-2 py-4 sm:px-5" aria-label="Progress">
+    <div className="surface mb-6 px-4 py-4 md:px-5">
+    <p className="mb-3.5 flex items-baseline justify-between gap-3 md:hidden"><span className="text-[13px] font-semibold">{current >= steps.length ? 'All steps complete' : steps[current]}</span><span className="num text-[11px] text-mute">{Math.min(current + 1, steps.length)} / {steps.length}</span></p>
+    <ol className="grid grid-cols-[1fr_1fr_1fr_28px] md:grid-cols-4" aria-label="Progress">
       {steps.map((s, i) => {
         const done = i < current, active = i === current
         return (
-          <li key={s} aria-current={active ? 'step' : undefined} className="relative flex flex-col items-center gap-2.5 px-1 text-center sm:items-start sm:pr-4 sm:text-left">
-            {i < steps.length - 1 && <span aria-hidden className="absolute left-1/2 top-[13px] h-px w-full bg-line sm:left-7"><span className={cn('block h-full bg-gradient-to-r from-brand to-brand/60 transition-[width] duration-500', done ? 'w-full' : 'w-0')} /></span>}
-            {active && <span aria-hidden className="absolute -top-[17px] left-0 right-6 h-px bg-gradient-to-r from-brand via-brand/60 to-transparent shadow-[0_0_14px_1px_rgb(var(--brand)/0.55)]" />}
+          <li key={s} aria-current={active ? 'step' : undefined} className="relative flex flex-col items-start gap-2.5 md:pr-4">
+            {i < steps.length - 1 && <span aria-hidden className="absolute left-7 right-0 top-[13px] h-px bg-line"><span className={cn('block h-full bg-gradient-to-r from-brand to-brand/60 transition-[width] duration-500', done ? 'w-full' : 'w-0')} /></span>}
+            {active && <span aria-hidden className="absolute -top-[17px] left-0 right-6 hidden h-px md:block bg-gradient-to-r from-brand via-brand/60 to-transparent shadow-[0_0_10px_0_rgb(var(--brand)/0.4)]" />}
             <span className={cn('num relative flex h-7 w-7 items-center justify-center rounded-md border text-xs font-medium transition-colors', done ? 'border-brand/50 bg-panel text-brand' : active ? 'border-transparent bg-gold text-onaccent' : 'border-line bg-panel text-mute')}>{done ? <Check size={14} /> : i + 1}</span>
-            <div><div className="eyebrow hidden sm:block">{done ? 'Complete' : active ? 'In progress' : `Step ${i + 1}`}</div><div className={cn('text-[11px] font-semibold leading-tight sm:mt-1.5 sm:text-[13px]', active || done ? 'text-ink' : 'text-mute')}>{s}</div></div>
+            <div className="sr-only md:not-sr-only"><div className="eyebrow">{done ? 'Complete' : active ? 'In progress' : `Step ${i + 1}`}</div><div className={cn('mt-1.5 text-[13px] font-semibold leading-tight', active || done ? 'text-ink' : 'text-mute')}>{s}</div></div>
           </li>
         )
       })}
     </ol>
+    </div>
   )
 }
 
@@ -56,7 +60,7 @@ export function RuleCard({ rule, onEdit, onDelete, onAck, index = 0, readOnly }:
       {rule.ambiguous && (
         <div className="mt-3 rounded-md border border-warn/25 bg-warn/[0.07] p-2.5 text-xs leading-relaxed text-warn">
           <div className="flex items-start gap-1.5"><AlertTriangle size={13} className="mt-0.5 shrink-0" />{rule.ambiguity_note || 'This rule is ambiguous.'}</div>
-          {!readOnly && rule.metric !== 'unsupported' && <label className="mt-2 flex cursor-pointer items-center gap-2 font-semibold text-ink"><input type="checkbox" checked={!!rule.user_acknowledged} onChange={e => onAck?.(e.target.checked)} />I reviewed this rule and it is correct</label>}
+          {!readOnly && rule.metric !== 'unsupported' && <label className="mt-2 tap flex cursor-pointer items-center gap-2 font-semibold text-ink"><input type="checkbox" checked={!!rule.user_acknowledged} onChange={e => onAck?.(e.target.checked)} />I reviewed this rule and it is correct</label>}
         </div>
       )}
       {!readOnly && (
@@ -92,7 +96,7 @@ export function RuleEditor({ rule, onClose, onSave }: { rule: ServerRule | null;
       footer={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={!complete} onClick={() => r && onSave({ ...r, ambiguous: r.metric === 'unsupported', ambiguity_note: null, confidence: 1, user_acknowledged: true })}>Save rule</button></>}>
       {r && (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             <Select label="Metric" value={r.metric} onChange={changeMetric} options={METRIC_OPTS} />
             {!isParam && <Select label="Type" value={r.rule_type} onChange={v => setR({ ...r, rule_type: v as ServerRule['rule_type'] })} options={['entry', 'filter', 'exit'].map(value => ({ value, label: typeLabel[value] }))} />}
             {r.metric === 'conflict_resolution' && <Select label="Which exit counts" value={String(r.value ?? 0)} onChange={v => setR({ ...r, value: Number(v) })} options={[{ value: '0', label: 'Stop-loss first' }, { value: '1', label: 'Target first' }]} />}
@@ -100,12 +104,12 @@ export function RuleEditor({ rule, onClose, onSave }: { rule: ServerRule | null;
           </div>
           {['target_pct', 'stop_loss_pct'].includes(r.metric) && <Select label="Checked against" value={ruleOption(r, 'basis') ?? 'intraday'} onChange={v => setR(withOption(r, 'basis', v === 'close' ? 'close' : null))} options={[{ value: 'intraday', label: "The day's high and low" }, { value: 'close', label: 'The closing price only' }]} />}
           {!isParam && (<>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               {r.metric in defaultPeriod && <Field label="Period (days)"><input type="number" min={1} className="input num" value={r.period ?? ''} onChange={e => setR({ ...r, period: toNum(e.target.value) })} /></Field>}
               <Select label="Condition" value={crosses ? `x${r.operator[0]}` : r.operator} onChange={v => setR({ ...withOption(r, 'cross', v[0] === 'x' ? '1' : null), operator: v.replace('x', '') as ServerRule['operator'] })}
                 options={[...Object.entries(opText).map(([value, label]) => ({ value, label: `${label} (${value})` })), { value: 'x>', label: 'Crosses above' }, { value: 'x<', label: 'Crosses below' }]} />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               <Select label="Compare with" value={r.compare_metric ?? ''} onChange={v => setR({ ...(v ? r : withOption(r, 'ago', null)), compare_metric: v || null, compare_period: defaultPeriod[v] ?? null, value: v ? null : r.value })} options={[{ value: '', label: 'A number' }, ...compareMetrics.map(value => ({ value, label: metricLabel[value] }))]} />
               <Field label={r.compare_metric ? 'Multiplied by (optional)' : 'Required value'}><input type="number" step="any" className="input num" value={r.value ?? ''} placeholder={r.compare_metric ? '1' : ''} onChange={e => setR({ ...r, value: toNum(e.target.value) })} /></Field>
               {r.compare_metric && r.compare_metric in defaultPeriod && <Field label="Comparison period (days)"><input type="number" min={1} className="input num" value={r.compare_period ?? ''} onChange={e => setR({ ...r, compare_period: toNum(e.target.value) })} /></Field>}
@@ -200,7 +204,8 @@ export default function UploadStrategy() {
 
   return (
     <div>
-      <PageHeader eyebrow="Module 01 / Strategy intake" title="Upload Strategy" sub="Upload a PDF of your rules. The text is extracted and converted to structured rules for you to review. Nothing is used until you confirm it." />
+      {phase === 'idle' && <Hero />}
+      <PageHeader as={phase === 'idle' ? 'h2' : 'h1'} eyebrow="Module 01 / Strategy intake" title="Upload Strategy" sub="Upload a PDF of your rules. The text is extracted and converted to structured rules for you to review. Nothing is used until you confirm it." />
       <Stepper current={phase === 'saved' ? steps.length : stepIdx} />
       {error && <div role="alert" className="mb-4 flex items-start gap-2 rounded-md border border-down/30 bg-down/10 p-3.5 text-[13px] text-down"><AlertTriangle size={16} className="mt-0.5 shrink-0" /><div className="flex-1">{error}</div><button onClick={() => setError(null)} aria-label="Dismiss"><X size={14} /></button></div>}
 
@@ -213,10 +218,10 @@ export default function UploadStrategy() {
                 <motion.div key="drop" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
                   <div onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={e => { e.preventDefault(); setDrag(false); pick(e.dataTransfer.files[0]) }}
                     onClick={() => inputRef.current?.click()} role="button" tabIndex={0} onKeyDown={e => (e.key === 'Enter' || e.key === ' ') && inputRef.current?.click()}
-                    data-drag={drag} className="dropzone px-6 py-9">
+                    data-drag={drag} className="dropzone px-4 py-9 sm:px-6">
                     <div className="mx-auto mb-5 flex h-12 w-12 items-center justify-center rounded-lg border border-brand/25 bg-brand/[0.07] text-brand"><UploadCloud size={22} /></div>
                     <p className="text-sm font-semibold">{drag ? 'Release to add this file' : 'Drop your strategy PDF here'}</p>
-                    <p className="mt-1.5 text-xs text-mute">or click to browse this computer</p>
+                    <p className="mt-1.5 text-xs text-mute">or browse for a file on this device</p>
                     <button className="btn-primary mt-5" onClick={e => { e.stopPropagation(); inputRef.current?.click() }}><FileText size={15} />Choose PDF</button>
                   </div>
                   <input ref={inputRef} type="file" accept=".pdf,.docx,.txt" hidden onChange={e => pick(e.target.files?.[0])} />
@@ -283,9 +288,9 @@ export default function UploadStrategy() {
               </div>
               {phase === 'review' && (
                 <div className="mt-5 flex flex-wrap items-center justify-end gap-3 border-t border-hair pt-4">
-                  {unreviewed > 0 && <span className="mr-auto text-xs text-warn">{unreviewed} rule(s) still need your review</span>}
-                  <button className="btn-ghost" disabled={saving} onClick={() => save(false)}>Save draft</button>
-                  <button className="btn-primary" disabled={saving || rules.length === 0 || unreviewed > 0} onClick={() => save(true)}>{saving ? <Loader2 size={15} className="animate-spin" /> : null}Confirm rules<ArrowRight size={15} /></button>
+                  {unreviewed > 0 && <span className="mr-auto w-full text-xs text-warn sm:w-auto">{unreviewed} rule(s) still need your review</span>}
+                  <button className="btn-ghost flex-1 sm:flex-none" disabled={saving} onClick={() => save(false)}>Save draft</button>
+                  <button className="btn-primary flex-1 sm:flex-none" disabled={saving || rules.length === 0 || unreviewed > 0} onClick={() => save(true)}>{saving ? <Loader2 size={15} className="animate-spin" /> : null}Confirm rules<ArrowRight size={15} /></button>
                 </div>
               )}
               {phase === 'saved' && (
