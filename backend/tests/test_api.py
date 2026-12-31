@@ -41,12 +41,12 @@ def client(settings, monkeypatch):
     monkeypatch.setattr(main, "get_settings", lambda: settings)
     market = YahooFinanceClient(history, lambda q: [])
     main.app.dependency_overrides[main.get_market] = lambda: market
-    monkeypatch.setattr(main, "extract_rules", lambda pages, s: main_extract(pages, s))
+    monkeypatch.setattr(main, "extract_strategies", lambda pages, s: main_extract(pages, s))
     yield TestClient(main.app)
     main.app.dependency_overrides.clear()
 
 
-from services.groq_extractor import extract_rules as main_extract_real  # noqa: E402
+from services.groq_extractor import Strategy, extract_strategies as main_extract_real  # noqa: E402
 
 
 def main_extract(pages, s):
@@ -93,6 +93,28 @@ def test_upload_review_confirm_backtest(client):
     [h] = client.get("/api/backtests").json()["backtests"]
     assert h["strategyName"] == "Pullback" and client.get(f"/api/backtests/{h['id']}").json()["backtest"]["trades"] == bt["trades"]
     assert client.post("/api/backtests", json=body(sid, targetPct=9)).json()["params"]["targetPct"] == 9
+
+
+def test_a_document_with_several_strategies_becomes_several_strategies(client, monkeypatch):
+    def several(pages, s):
+        [one], warnings = main_extract(pages, s)
+        return [Strategy("Alpha", one.rules), Strategy("Beta", one.rules[:4])], warnings
+    monkeypatch.setattr(main, "extract_strategies", several)
+    sid = upload(client).json()["strategy"]["id"]
+    got = client.post(f"/api/strategies/{sid}/extract").json()
+    assert [(s["name"], len(s["rules"])) for s in got["strategies"]] == [("Alpha", 6), ("Beta", 4)] and got["strategies"][0]["id"] == sid and got["rules"] == got["strategies"][0]["rules"]
+    beta = got["strategies"][1]["id"]
+    rows = lambda: {s["name"]: (s["status"], s["rule_count"], s["category"]) for s in client.get("/api/strategies").json()["strategies"]}  # noqa: E731
+    assert rows() == {"Alpha": ("needs_review", 6, "Mean Reversion"), "Beta": ("needs_review", 4, "Mean Reversion")}
+    # reading one of them again does not add the others twice, and deleting one keeps the shared file
+    assert len(client.post(f"/api/strategies/{beta}/extract").json()["strategies"]) == 1 and len(rows()) == 2
+    assert client.delete(f"/api/strategies/{sid}").json() == {"ok": True}
+    assert client.post(f"/api/strategies/{beta}/extract").status_code == 200
+    # a failure half-way leaves no extra strategies behind
+    monkeypatch.setattr(database.SqliteRepository, "replace_rules", lambda *a, **k: 1 / 0)
+    other = upload(client).json()["strategy"]["id"]
+    assert client.post(f"/api/strategies/{other}/extract").status_code == 500
+    assert rows() == {"Beta": ("needs_review", 4, "Mean Reversion"), "Pullback": ("failed", 0, "Mean Reversion")}
 
 
 def test_list_controls_duplicate_edit_delete(client):

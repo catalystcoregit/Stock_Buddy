@@ -19,7 +19,7 @@ from database import Repository, SqliteRepository, SupabaseRepository, safe_name
 from models import BacktestRequest, Category, Rule, SaveRules, StrategyPatch
 from services.backtest_engine import Params, build_signals, run_backtest, to_bars
 from services.documents import MAX_BYTES, MIME, parse_document, tagged_pages, validation_report
-from services.groq_extractor import extract_rules
+from services.groq_extractor import Strategy, extract_strategies
 from services.ml_model import score_trades
 from services.rules import confirmation_problems, normalize_all, strategy_params
 from services.yahoo_client import PROVIDER, YahooFinanceClient
@@ -189,6 +189,29 @@ def upload_strategy(repo: Repo, name: Annotated[str, Form(max_length=160)], file
     return {"strategy": _summary(row), "validation": validation_report(doc)}
 
 
+def _save_found(repo: Repository, row: dict[str, Any], found: list[Strategy], meta: dict[str, Any]) -> list[dict[str, Any]]:
+    """The first strategy goes on the uploaded row. Any further strategies in the same document become rows of their own that share the file."""
+    if len(found) > 1:
+        found = [s for s in found if s.name == row["name"]] or found  # re-reading one of them must not add the others again
+    several = len(found) > 1
+    added: list[str] = []
+    out = []
+    try:
+        for s in found[1:]:
+            shared = {k: row.get(k) for k in ("description", "category", "pdf_path", "pdf_filename", "pdf_size_bytes")}
+            new = repo.create_strategy({**shared, **meta, "name": s.name})
+            added.append(new["id"])
+            out.append({"id": new["id"], "name": s.name, "rules": repo.replace_rules(new["id"], s.rules, confirmed=False)})
+        name = found[0].name if several else row["name"]
+        first = {"id": row["id"], "name": name, "rules": repo.replace_rules(row["id"], found[0].rules, confirmed=False)}
+        repo.update_strategy(row["id"], {**meta, "name": name})
+    except Exception:
+        for sid in added:
+            repo.delete_strategy(sid)
+        raise
+    return [first, *out]
+
+
 @app.post("/api/strategies/{sid}/extract")
 def extract(repo: Repo, sid: str) -> dict[str, Any]:
     row = _strategy(repo, sid)
@@ -200,14 +223,14 @@ def extract(repo: Repo, sid: str) -> dict[str, Any]:
         doc = parse_document(row["pdf_path"].rsplit("/", 1)[-1], repo.get_file(row["pdf_path"]))
         if doc.problem:
             raise doc.problem
-        rules, warnings = extract_rules(tagged_pages(doc), settings)
-        saved = repo.replace_rules(sid, rules, confirmed=False)
+        found, warnings = extract_strategies(tagged_pages(doc), settings)
+        meta = {"status": "needs_review", "page_count": doc.page_count, "extraction_model": settings.groq_model}
+        strategies = _save_found(repo, row, found, meta)
     except Exception as exc:
         message = exc.message if isinstance(exc, ApiError) else "Extraction failed."
         repo.update_strategy(sid, {"status": "failed", "extraction_error": message})
         raise
-    repo.update_strategy(sid, {"status": "needs_review", "page_count": doc.page_count, "extraction_model": settings.groq_model})
-    return {"rules": saved, "pageCount": doc.page_count, "warnings": doc.warnings + warnings, "model": settings.groq_model, "validation": validation_report(doc)}
+    return {"rules": strategies[0]["rules"], "strategies": strategies, "pageCount": doc.page_count, "warnings": doc.warnings + warnings, "model": settings.groq_model, "validation": validation_report(doc)}
 
 
 @app.put("/api/strategies/{sid}/rules")
@@ -336,7 +359,7 @@ def create_backtest(repo: Repo, market: Market, req: BacktestRequest) -> dict[st
 
     warnings: list[str] = []
     before = len(df) - len(inside)
-    longest = max([x or 0 for r in rules for x in (r.period, r.compare_period)], default=0)
+    longest = max([x or 0 for r in rules for x in ((r.period or 0) + int(r.option("lag") or 0), (r.compare_period or 0) + int(r.option("ago") or 0))], default=0)
     if signals.skipped:
         warnings.append(f"{len(signals.skipped)} rule(s) could not be tested on price history and were left out: " + "; ".join(f"“{s[:90]}”" for s in signals.skipped[:4]))
     if not signals.conditions:

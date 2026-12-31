@@ -15,6 +15,7 @@ Category = Literal["Value", "Growth", "Quality", "Technical", "Hybrid", "Momentu
 TECHNICAL_METRICS = (
     "close", "open", "high", "low", "volume", "sma", "ema", "rsi", "macd", "macd_signal", "macd_hist",
     "bb_upper", "bb_middle", "bb_lower", "atr", "roc", "highest_high", "lowest_low", "volume_sma",
+    "adx", "plus_di", "minus_di", "williams_r", "stoch_k", "stoch_d", "keltner_upper", "keltner_lower", "highest_close", "lowest_close",
 )
 #: Only a latest snapshot exists for these, so using them on past dates would be look-ahead. Never backtested.
 FUNDAMENTAL_METRICS = ("pe_ratio", "pb_ratio", "roe", "debt_to_equity", "revenue_growth", "dividend_yield")
@@ -25,12 +26,14 @@ METRICS = (*TECHNICAL_METRICS, *FUNDAMENTAL_METRICS, *PARAMETER_METRICS, "unsupp
 Metric = Literal[
     "close", "open", "high", "low", "volume", "sma", "ema", "rsi", "macd", "macd_signal", "macd_hist",
     "bb_upper", "bb_middle", "bb_lower", "atr", "roc", "highest_high", "lowest_low", "volume_sma",
+    "adx", "plus_di", "minus_di", "williams_r", "stoch_k", "stoch_d", "keltner_upper", "keltner_lower", "highest_close", "lowest_close",
     "pe_ratio", "pb_ratio", "roe", "debt_to_equity", "revenue_growth", "dividend_yield",
     "target_pct", "stop_loss_pct", "max_holding_days", "conflict_resolution", "unsupported",
 ]
 CompareMetric = Literal[
     "close", "open", "high", "low", "volume", "sma", "ema", "rsi", "macd", "macd_signal", "macd_hist",
     "bb_upper", "bb_middle", "bb_lower", "atr", "roc", "highest_high", "lowest_low", "volume_sma",
+    "adx", "plus_di", "minus_di", "williams_r", "stoch_k", "stoch_d", "keltner_upper", "keltner_lower", "highest_close", "lowest_close",
 ]
 
 
@@ -38,8 +41,11 @@ class Rule(BaseModel):
     """One rule: `metric(period) operator value` or `metric(period) operator [value x] compare_metric(compare_period)`.
 
     `value_unit` carries optional modifiers as `key=value;key=value`:
-      stddev=2.5   Bollinger Band width
+      stddev=2.5   Bollinger Band width, or the ATR multiple of a Keltner Channel
+      atr=10       ATR period of a Keltner Channel
       macd=12/26/9 MACD periods
+      lag=1        the left side is read that many sessions before the signal day
+      ago=3        the compared indicator is read that many sessions before the signal day
       cross=1      true only on the bar where the condition becomes true ("crosses above/below")
       basis=close  target/stop is checked on the closing price instead of the day's high/low
       fill=close   exit rule is filled at the close of the signal bar instead of the next open
@@ -53,7 +59,7 @@ class Rule(BaseModel):
     period: Optional[int] = Field(default=None, ge=1, le=1000)
     operator: Operator = ">="
     value: Optional[float] = Field(default=None, allow_inf_nan=False)
-    value_unit: Optional[str] = Field(default=None, max_length=40)
+    value_unit: Optional[str] = Field(default=None, max_length=80)
     compare_metric: Optional[CompareMetric] = None
     compare_period: Optional[int] = Field(default=None, ge=1, le=1000)
     original_text: str = Field(min_length=1, max_length=1500)

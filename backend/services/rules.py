@@ -4,34 +4,38 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable, Optional
 
-from models import FUNDAMENTAL_METRICS, PARAMETER_METRICS, Rule
+from models import FUNDAMENTAL_METRICS, PARAMETER_METRICS, TECHNICAL_METRICS, Rule
 
-DEFAULT_PERIOD = {"rsi": 14, "atr": 14, "bb_upper": 20, "bb_middle": 20, "bb_lower": 20}
-NEEDS_PERIOD = {"sma", "ema", "highest_high", "lowest_low", "volume_sma", "roc"}
+DEFAULT_PERIOD = {"rsi": 14, "atr": 14, "bb_upper": 20, "bb_middle": 20, "bb_lower": 20,
+                  "adx": 14, "plus_di": 14, "minus_di": 14, "williams_r": 14, "stoch_k": 14, "stoch_d": 14, "keltner_upper": 20, "keltner_lower": 20}
+NEEDS_PERIOD = {"sma", "ema", "highest_high", "lowest_low", "volume_sma", "roc", "highest_close", "lowest_close"}
 NO_PERIOD = {"close", "open", "high", "low", "volume", "macd", "macd_signal", "macd_hist"}
 FORCED_TYPE = {"target_pct": "target", "stop_loss_pct": "stop_loss", "max_holding_days": "exit", "conflict_resolution": "exit"}
-_BOUNDED = {"rsi": (0, 100)}
+_BOUNDED = {"rsi": (0, 100), "adx": (0, 100), "plus_di": (0, 100), "minus_di": (0, 100), "stoch_k": (0, 100), "stoch_d": (0, 100), "williams_r": (-100, 0)}
 
 
 _NAMES = {
     "close": "Close", "open": "Open", "high": "High", "low": "Low", "volume": "Volume", "sma": "SMA", "ema": "EMA", "rsi": "RSI", "macd": "MACD",
     "macd_signal": "MACD signal", "macd_hist": "MACD histogram", "bb_upper": "Upper Bollinger", "bb_middle": "Middle Bollinger", "bb_lower": "Lower Bollinger",
     "atr": "ATR", "roc": "Price change %", "highest_high": "Highest high", "lowest_low": "Lowest low", "volume_sma": "Average volume",
+    "adx": "ADX", "plus_di": "+DI", "minus_di": "-DI", "williams_r": "Williams %R", "stoch_k": "Stochastic %K", "stoch_d": "Stochastic %D",
+    "keltner_upper": "Upper Keltner", "keltner_lower": "Lower Keltner", "highest_close": "Highest close", "lowest_close": "Lowest close",
 }
 
 
 def describe(rule: Rule) -> str:
     """The condition the engine really applies, which can differ from the document once the user edits a rule."""
-    def side(metric: str, period: Optional[int]) -> str:
-        return _NAMES.get(metric, metric) + (f"({period})" if period else "")
+    def side(metric: str, period: Optional[int], shift: str) -> str:
+        earlier = rule.option(shift)
+        return _NAMES.get(metric, metric) + (f"({period})" if period else "") + (f" {earlier} session(s) earlier" if earlier else "")
 
     operator = ("crosses above" if rule.operator[0] == ">" else "crosses below") if rule.option("cross") else rule.operator
     if rule.compare_metric:
         factor = f"{rule.value:g} × " if rule.value not in (None, 1) else ""
-        right = factor + side(rule.compare_metric, rule.compare_period)
+        right = factor + side(rule.compare_metric, rule.compare_period, "ago")
     else:
         right = f"{rule.value:g}" if rule.value is not None else "?"
-    return f"{rule.rule_type.capitalize()}: {side(rule.metric, rule.period)} {operator} {right}"
+    return f"{rule.rule_type.capitalize()}: {side(rule.metric, rule.period, 'lag')} {operator} {right}"
 
 
 def normalize_rule(rule: Rule) -> Rule:
@@ -53,6 +57,12 @@ def normalize_rule(rule: Rule) -> Rule:
     r.period = r.period or DEFAULT_PERIOD.get(r.metric)
     if r.compare_metric:
         r.compare_period = r.compare_period or DEFAULT_PERIOD.get(r.compare_metric)
+
+    for key, shown in (("lag", r.metric), ("ago", r.compare_metric)):
+        earlier = r.option(key)
+        if earlier and not (shown in TECHNICAL_METRICS and earlier.isdecimal() and 1 <= int(earlier) <= 250):
+            r.value_unit = ";".join(p for p in (r.value_unit or "").split(";") if p.partition("=")[0].strip() != key) or None
+            flag("The number of sessions earlier must be a whole number from 1 to 250.")
 
     if r.metric == "unsupported":
         flag("This condition is outside the supported rule set. Change it to a supported metric or delete it.")
@@ -93,6 +103,18 @@ def normalize_rule(rule: Rule) -> Rule:
     return r
 
 
+_IMPOSSIBLE = "It can never be true together with another entry rule, so there would be no trades. Compare both with your document."
+
+
+def _never_together(a: Rule, b: Rule) -> bool:
+    """True for "high < X" with "close > X" (or "low > X" with "close < X") on the same day: a close is never outside the day's range."""
+    same_right = (a.compare_metric, a.compare_period, a.value or 1, a.option("ago")) == (b.compare_metric, b.compare_period, b.value or 1, b.option("ago"))
+    if not a.compare_metric or not same_right or a.option("lag") != b.option("lag") or a.option("cross") or b.option("cross"):
+        return False
+    inside = {"open", "high", "low", "close"}
+    return b.metric in inside and (a.metric == "high" and a.operator == "<" and b.operator in (">", ">=") or a.metric == "low" and a.operator == ">" and b.operator in ("<", "<="))
+
+
 def normalize_all(rules: Iterable[Rule]) -> list[Rule]:
     out = [normalize_rule(r) for r in rules]
     for metric in PARAMETER_METRICS:
@@ -101,6 +123,14 @@ def normalize_all(rules: Iterable[Rule]) -> list[Rule]:
             for r in same[1:]:
                 r.ambiguous = True
                 r.ambiguity_note = f"{r.ambiguity_note or ''} More than one value was found; only the first is used.".strip()
+    entry = [r for r in out if r.rule_type in ("entry", "filter")]
+    for a in entry:
+        for b in entry:
+            if _never_together(a, b):
+                for r in (a, b):
+                    r.ambiguous = True
+                    if _IMPOSSIBLE not in (r.ambiguity_note or ""):
+                        r.ambiguity_note = f"{r.ambiguity_note or ''} {_IMPOSSIBLE}".strip()
     return out
 
 

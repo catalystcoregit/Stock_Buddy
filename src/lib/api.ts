@@ -31,6 +31,7 @@ export interface ServerRule {
   compare_metric: string | null; compare_period: number | null; original_text: string; source_page?: number | null
   confidence: number; ambiguous: boolean; ambiguity_note?: string | null; user_acknowledged?: boolean; confirmed?: boolean
 }
+export interface ExtractedStrategy { id: string; name: string; rules: ServerRule[] }
 export interface LiveStrategy {
   id: string; name: string; description: string; category: string; pdf_filename: string | null; pdf_size_bytes: number | null; page_count: number | null
   status: 'uploaded' | 'extracting' | 'needs_review' | 'confirmed' | 'failed'; extraction_error: string | null; created_at: string; updated_at: string
@@ -100,7 +101,8 @@ export const api = {
   // Module 1: Upload Strategy
   validateFile: async (file: File) => py<FileValidation>('/strategies/validate', { method: 'POST', body: await uploadForm(file) }),
   uploadStrategy: async (file: File, meta: { name: string; description: string; category: string }) => py<{ strategy: LiveStrategy; validation: FileValidation }>('/strategies', { method: 'POST', body: await uploadForm(file, meta) }),
-  extract: (id: string) => py<{ rules: ServerRule[]; pageCount: number | null; warnings: string[]; model: string }>(`/strategies/${id}/extract`, { method: 'POST' }),
+  /** A document can hold several strategies. The first one is the uploaded strategy; the others were saved as strategies of their own. */
+  extract: (id: string) => py<{ rules: ServerRule[]; strategies?: ExtractedStrategy[]; pageCount: number | null; warnings: string[]; model: string }>(`/strategies/${id}/extract`, { method: 'POST' }),
   saveRules: (id: string, rules: ServerRule[], confirm: boolean) => py<{ rules: ServerRule[]; confirmed: boolean; status: LiveStrategy['status'] }>(`/strategies/${id}/rules`, json('PUT', { rules, confirm })),
 
   // Module 2: My Strategies

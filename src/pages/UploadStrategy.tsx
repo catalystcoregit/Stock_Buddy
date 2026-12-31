@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { AlertTriangle, ArrowRight, Check, CheckCircle2, Edit3, FileText, Loader2, Plus, RefreshCw, ScanText, Trash2, UploadCloud, X } from 'lucide-react'
 import { useApp } from '../context/AppContext'
-import { api, ApiError, type FileValidation, type ServerRule } from '../lib/api'
+import { api, ApiError, type ExtractedStrategy, type FileValidation, type ServerRule } from '../lib/api'
 import { blankRule, compareMetrics, defaultPeriod, metricLabel, opText, parameterMetrics, ruleCondition, ruleOption, ruleTitle, ruleValue, typeLabel } from '../lib/rules'
 import { Badge, Card, CardHeader, EmptyState, Field, PageHeader, ProgressBar, Select } from '../components/ui/primitives'
 import { ConfirmDialog, Modal } from '../components/ui/overlays'
@@ -101,10 +101,12 @@ export function RuleEditor({ rule, onClose, onSave }: { rule: ServerRule | null;
                 options={[...Object.entries(opText).map(([value, label]) => ({ value, label: `${label} (${value})` })), { value: 'x>', label: 'Crosses above' }, { value: 'x<', label: 'Crosses below' }]} />
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <Select label="Compare with" value={r.compare_metric ?? ''} onChange={v => setR({ ...r, compare_metric: v || null, compare_period: defaultPeriod[v] ?? null, value: v ? null : r.value })} options={[{ value: '', label: 'A number' }, ...compareMetrics.map(value => ({ value, label: metricLabel[value] }))]} />
+              <Select label="Compare with" value={r.compare_metric ?? ''} onChange={v => setR({ ...(v ? r : withOption(r, 'ago', null)), compare_metric: v || null, compare_period: defaultPeriod[v] ?? null, value: v ? null : r.value })} options={[{ value: '', label: 'A number' }, ...compareMetrics.map(value => ({ value, label: metricLabel[value] }))]} />
               <Field label={r.compare_metric ? 'Multiplied by (optional)' : 'Required value'}><input type="number" step="any" className="input num" value={r.value ?? ''} placeholder={r.compare_metric ? '1' : ''} onChange={e => setR({ ...r, value: toNum(e.target.value) })} /></Field>
               {r.compare_metric && r.compare_metric in defaultPeriod && <Field label="Comparison period (days)"><input type="number" min={1} className="input num" value={r.compare_period ?? ''} onChange={e => setR({ ...r, compare_period: toNum(e.target.value) })} /></Field>}
-              {`${r.metric} ${r.compare_metric}`.includes('bb_') && <Field label="Band width (std. deviations)"><input type="number" step="0.1" min={0.1} className="input num" value={ruleOption(r, 'stddev') ?? '2'} onChange={e => setR(withOption(r, 'stddev', e.target.value))} /></Field>}
+              {/bb_|keltner_/.test(`${r.metric} ${r.compare_metric}`) && <Field label={`${r.metric} ${r.compare_metric}`.includes('bb_') ? 'Band width (std. deviations)' : 'Band width (ATR multiple)'}><input type="number" step="0.1" min={0.1} className="input num" value={ruleOption(r, 'stddev') ?? '2'} onChange={e => setR(withOption(r, 'stddev', e.target.value))} /></Field>}
+              <Field label="Read this many sessions earlier"><input type="number" min={0} max={250} step={1} className="input num" value={ruleOption(r, 'lag') ?? ''} placeholder="0" onChange={e => setR(withOption(r, 'lag', Number(e.target.value) > 0 ? e.target.value : null))} /></Field>
+              {r.compare_metric && <Field label="Compare with its value sessions earlier"><input type="number" min={0} max={250} step={1} className="input num" value={ruleOption(r, 'ago') ?? ''} placeholder="0" onChange={e => setR(withOption(r, 'ago', Number(e.target.value) > 0 ? e.target.value : null))} /></Field>}
               {r.rule_type === 'exit' && <Select label="Sell at" value={ruleOption(r, 'fill') ?? 'next'} onChange={v => setR(withOption(r, 'fill', v === 'close' ? 'close' : null))} options={[{ value: 'next', label: 'Next session open' }, { value: 'close', label: 'Same day close' }]} />}
             </div>
           </>)}
@@ -124,6 +126,7 @@ export default function UploadStrategy() {
   const [name, setName] = useState(''); const [desc, setDesc] = useState(''); const [cat, setCat] = useState('Hybrid')
   const [sid, setSid] = useState<string | null>(null)
   const [rules, setRules] = useState<ServerRule[]>([])
+  const [found, setFound] = useState<(ExtractedStrategy & { confirmed?: boolean })[]>([])
   const [info, setInfo] = useState<{ model: string; warnings: string[] } | null>(null)
   const [validation, setValidation] = useState<FileValidation | null>(null)
   const picked = useRef<File | null>(null)
@@ -143,7 +146,7 @@ export default function UploadStrategy() {
     setValidation(null); picked.current = f
     try { const v = await api.validateFile(f); if (picked.current === f) { setValidation(v); if (v.message) setError(v.message) } } catch (e) { if (picked.current === f) fail(e) }
   }
-  const reset = () => { picked.current = null; setValidation(null); setName(''); setDesc(''); setFile(null); setPhase('idle'); setRules([]); setSid(null); setInfo(null); setError(null); setFileErr(null); if (inputRef.current) inputRef.current.value = '' }
+  const reset = () => { picked.current = null; setValidation(null); setName(''); setDesc(''); setFile(null); setPhase('idle'); setRules([]); setFound([]); setSid(null); setInfo(null); setError(null); setFileErr(null); if (inputRef.current) inputRef.current.value = '' }
   const fail = (e: unknown) => setError(e instanceof ApiError ? e.message : 'Something went wrong.')
 
   const process = async () => {
@@ -155,16 +158,27 @@ export default function UploadStrategy() {
       if (!id) { id = (await api.uploadStrategy(file, { name: name.trim(), description: desc, category: cat })).strategy.id; setSid(id) }
       setPhase('extracting')
       const r = await api.extract(id)
+      const several = r.strategies && r.strategies.length > 1 ? r.strategies : []
+      setFound(several); if (several.length) { setSid(several[0].id); setName(several[0].name) }
       setRules(r.rules); setInfo({ model: r.model, warnings: r.warnings }); setPhase('review'); refreshLive()
-      toast({ kind: 'success', title: `${r.rules.length} rule(s) extracted`, body: 'Review them carefully before confirming.' })
+      toast({ kind: 'success', title: several.length ? `${several.length} strategies found` : `${r.rules.length} rule(s) extracted`, body: several.length ? 'Each is saved separately. Review and confirm them one by one.' : 'Review them carefully before confirming.' })
     } catch (e) { fail(e); setPhase('ready') }
   }
+  /** Keeps the edits of the strategy on screen and shows another one from the same document. */
+  const open = (next: ExtractedStrategy & { confirmed?: boolean }) => {
+    if (next.id === sid) return
+    setFound(x => x.map(s => (s.id === sid ? { ...s, name, rules } : s)))
+    setSid(next.id); setName(next.name); setRules(next.rules); setError(null); setEditing(null); setAdding(null); setDeleting(null)
+    setPhase(next.confirmed ? 'saved' : 'review')
+  }
+  const nextOpen = found.find(s => s.id !== sid && !s.confirmed)
   const save = async (confirm: boolean) => {
     if (!sid) return
     setSaving(true); setError(null)
     try {
       await api.patchStrategy(sid, { name: name.trim() || undefined, description: desc, category: cat })
       const r = await api.saveRules(sid, rules, confirm); setRules(r.rules)
+      setFound(x => x.map(s => (s.id === sid ? { ...s, name, rules: r.rules, confirmed: confirm } : s)))
       await refreshLive()
       if (confirm) { setPhase('saved'); setLiveStrategyId(sid); toast({ kind: 'success', title: 'Strategy confirmed', body: 'It is now in My Strategies and ready to backtest.' }) } else toast({ kind: 'success', title: 'Draft saved' })
     } catch (e) { fail(e) } finally { setSaving(false) }
@@ -249,8 +263,16 @@ export default function UploadStrategy() {
             {phase === 'extracting' && <div className="grid gap-3 sm:grid-cols-2">{[0, 1, 2, 3].map(i => <div key={i} className="surface space-y-2 p-4"><div className="skeleton h-4 w-1/3" /><div className="skeleton h-5 w-2/3" /><div className="skeleton h-12" /></div>)}</div>}
             {(phase === 'idle' || phase === 'ready' || phase === 'uploading') && <EmptyState icon={<ScanText size={26} />} title="No rules yet" body="Upload a PDF and the rules found in it will appear here as editable cards." />}
             {(phase === 'review' || phase === 'saved') && (<>
+              {found.length > 1 && (
+                <div className="mb-4">
+                  <p className="mb-2 text-xs text-mute">This document holds {found.length} strategies. Each one is saved and tested separately.</p>
+                  <div className="flex flex-wrap gap-2" role="group" aria-label="Strategies in this document">{found.map(s => (
+                    <button key={s.id} disabled={saving} aria-pressed={s.id === sid} onClick={() => open(s)} className={cn('flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-left text-xs font-semibold transition', s.id === sid ? 'border-brand/60 bg-brand/10' : 'border-line text-mute hover:text-ink')}>{s.confirmed && <Check size={13} className="text-up" />}{s.id === sid ? name : s.name}</button>
+                  ))}</div>
+                </div>
+              )}
               {info?.warnings.map(w => <div key={w} className="mb-3 rounded-lg border border-warn/30 bg-warn/10 p-3 text-xs text-warn">{w}</div>)}
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div key={sid} className="grid gap-3 sm:grid-cols-2">
                 <AnimatePresence>{rules.map((r, i) => <RuleCard key={r.id ?? `n${i}-${r.original_text.slice(0, 12)}`} rule={r} index={i} readOnly={phase === 'saved'} onEdit={() => setEditing(i)} onDelete={() => setDeleting(i)} onAck={b => upd(i, { user_acknowledged: b })} />)}</AnimatePresence>
                 {rules.length === 0 && <div className="sm:col-span-2"><EmptyState title="No rules found" body="The AI found no trading rules in this PDF. Add rules manually or upload a different document." /></div>}
               </div>
@@ -262,7 +284,7 @@ export default function UploadStrategy() {
                 </div>
               )}
               {phase === 'saved' && (
-                <div className="mt-5 flex flex-wrap items-center gap-3 rounded-xl border border-up/30 bg-up/10 p-4"><CheckCircle2 className="text-up" /><div className="flex-1 text-sm"><b>Rules confirmed and saved.</b> This strategy is ready for backtesting.</div><Link to="/backtest" className="btn-primary">Backtest it<ArrowRight size={15} /></Link><button className="btn-ghost" onClick={reset}>Upload another</button></div>
+                <div className="mt-5 flex flex-wrap items-center gap-3 rounded-xl border border-up/30 bg-up/10 p-4"><CheckCircle2 className="text-up" /><div className="flex-1 text-sm"><b>Rules confirmed and saved.</b> This strategy is ready for backtesting.</div><Link to="/backtest" className="btn-primary">Backtest it<ArrowRight size={15} /></Link>{nextOpen ? <button className="btn-ghost" onClick={() => open(nextOpen)}>Review next strategy</button> : <button className="btn-ghost" onClick={reset}>Upload another</button>}</div>
               )}
             </>)}
           </Card>
@@ -270,7 +292,7 @@ export default function UploadStrategy() {
       </div>
 
       <RuleEditor rule={editing !== null ? rules[editing] : adding} onClose={() => { setEditing(null); setAdding(null) }} onSave={r => { if (editing !== null) setRules(x => x.map((y, k) => (k === editing ? r : y))); else setRules(x => [...x, r]); setEditing(null); setAdding(null) }} />
-      <ConfirmDialog open={deleting !== null} onClose={() => setDeleting(null)} danger title="Delete this rule?" body={deleting !== null ? `“${ruleTitle(rules[deleting] ?? { metric: '', period: null })}” will be removed from this strategy.` : ''} confirmLabel="Delete rule" onConfirm={() => setRules(x => x.filter((_, k) => k !== deleting))} />
+      <ConfirmDialog open={deleting !== null} onClose={() => setDeleting(null)} danger title="Delete this rule?" body={deleting !== null ? `“${ruleTitle(rules[deleting] ?? { metric: '', period: null, value_unit: null })}” will be removed from this strategy.` : ''} confirmLabel="Delete rule" onConfirm={() => setRules(x => x.filter((_, k) => k !== deleting))} />
     </div>
   )
 }

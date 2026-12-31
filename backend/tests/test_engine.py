@@ -158,3 +158,43 @@ def test_used_rules_describe_the_edited_condition_not_the_original_text():
     assert describe(r) == "Filter: Close > SMA(150)"
     r = Rule(rule_type="entry", metric="macd", operator=">", compare_metric="macd_signal", value_unit="cross=1", original_text="x", confidence=1)
     assert describe(r) == "Entry: MACD crosses above MACD signal"
+
+
+def test_new_indicators_match_their_definitions_and_never_look_ahead():
+    df = random_walk(400)
+    h, l, c = (df[k].to_numpy() for k in ("high", "low", "close"))
+    i = 300
+    # ADX written out as Wilder's sums, independent of the vectorised version
+    n, tr, plus, minus = 14, [], [], []
+    for j in range(1, i + 1):
+        up, down = h[j] - h[j - 1], l[j - 1] - l[j]
+        tr.append(max(h[j] - l[j], abs(h[j] - c[j - 1]), abs(l[j] - c[j - 1])))
+        plus.append(up if up > down and up > 0 else 0)
+        minus.append(down if down > up and down > 0 else 0)
+
+    def wilder(x):
+        out = [sum(x[:n]) / n]
+        for v in x[n:]:
+            out.append((out[-1] * (n - 1) + v) / n)
+        return np.array(out)
+    p, m = 100 * wilder(plus) / wilder(tr), 100 * wilder(minus) / wilder(tr)
+    dx = list(100 * abs(p - m) / (p + m))
+    value = lambda metric, period, **kw: compute(df, metric, period, **kw).iloc[i]  # noqa: E731
+    assert (value("plus_di", 14), value("minus_di", 14), value("adx", 14)) == pytest.approx((p[-1], m[-1], wilder(dx)[-1]))
+    hi, lo = h[i - 13:i + 1].max(), l[i - 13:i + 1].min()
+    assert value("williams_r", 14) == pytest.approx(-100 * (hi - c[i]) / (hi - lo))
+    raw = [100 * (c[j] - l[j - 13:j + 1].min()) / (h[j - 13:j + 1].max() - l[j - 13:j + 1].min()) for j in range(i - 4, i + 1)]
+    k = [np.mean(raw[a:a + 3]) for a in range(3)]
+    assert (value("stoch_k", 14), value("stoch_d", 14)) == pytest.approx((k[-1], np.mean(k)))
+    assert (value("highest_close", 20), value("lowest_close", 20)) == (c[i - 20:i].max(), c[i - 20:i].min())
+    assert value("keltner_upper", 20, stddev=2, band_atr=10) - value("ema", 20) == pytest.approx(2 * value("atr", 10)) == value("ema", 20) - value("keltner_lower", 20)
+    for metric in ("adx", "plus_di", "minus_di", "williams_r", "stoch_k", "stoch_d", "keltner_upper", "highest_close", "lowest_close"):
+        assert compute(df.iloc[:i + 1], metric, 14).iloc[-1] == pytest.approx(value(metric, 14))
+
+
+def test_sessions_earlier_finds_an_inside_bar_breakout():
+    df = frame([(100, 110, 90, 100), (100, 105, 95, 101), (101, 113, 100, 112), (112, 114, 111, 113)])
+    inside = [rule(operator=">", compare_metric="high", value_unit="ago=2"), rule(metric="high", operator="<", compare_metric="high", value_unit="lag=1;ago=2"),
+              rule(metric="low", operator=">", compare_metric="low", value_unit="lag=1;ago=2")]
+    assert build_signals(df, inside).entry.tolist() == [False, False, True, False]
+    assert build_signals(df, [rule(operator=">", value=0, value_unit="lag=-1")]).entry.tolist() == [True] * 4  # never reads the future

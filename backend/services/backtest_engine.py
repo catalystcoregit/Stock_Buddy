@@ -63,15 +63,17 @@ class Signals:
 
 
 # ---------- rules -> signals ----------
-def _series(df: pd.DataFrame, rule: Rule, metric: str, period: Optional[int]) -> np.ndarray:
+def _series(df: pd.DataFrame, rule: Rule, metric: str, period: Optional[int], shift: str) -> np.ndarray:
     periods = tuple(int(x) for x in (rule.option("macd") or "12/26/9").split("/"))
-    return compute(df, metric, period, float(rule.option("stddev") or 2), periods).to_numpy(dtype=float)  # type: ignore[arg-type]
+    series = compute(df, metric, period, float(rule.option("stddev") or 2), periods, int(rule.option("atr") or 10))  # type: ignore[arg-type]
+    # only ever looks back: a negative shift would read the future
+    return series.shift(max(0, int(rule.option(shift) or 0))).to_numpy(dtype=float)
 
 
 def evaluate_rule(df: pd.DataFrame, rule: Rule) -> np.ndarray:
-    left = _series(df, rule, rule.metric, rule.period)
+    left = _series(df, rule, rule.metric, rule.period, "lag")
     if rule.compare_metric:
-        right = _series(df, rule, rule.compare_metric, rule.compare_period) * (rule.value if rule.value is not None else 1.0)
+        right = _series(df, rule, rule.compare_metric, rule.compare_period, "ago") * (rule.value if rule.value is not None else 1.0)
     else:
         right = np.full(len(df), rule.value, dtype=float)
     known = ~(np.isnan(left) | np.isnan(right))
