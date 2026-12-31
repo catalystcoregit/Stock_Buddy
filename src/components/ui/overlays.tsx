@@ -20,7 +20,7 @@ export function Modal({ open, onClose, title, children, footer, width = 'max-w-l
     <AnimatePresence>
       {open && (
         <div className="fixed inset-0 z-[100] !m-0 flex items-center justify-center p-3 sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
-          <motion.div className="absolute inset-0 bg-black/70 backdrop-blur-[2px]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} />
+          <motion.div className="scrim absolute inset-0 bg-black/70 backdrop-blur-[2px]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} />
           <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 4 }} transition={{ duration: 0.2 }}
             className={cn('glass edge relative flex max-h-[88vh] w-full flex-col rounded-xl border', width)}>
             <div className="flex items-center justify-between shrink-0 border-b border-hair px-5 py-4">
@@ -54,7 +54,7 @@ export function Drawer({ open, onClose, title, subtitle, children, width = 'max-
     <AnimatePresence>
       {open && (
         <div className="fixed inset-0 z-[90] !m-0" role="dialog" aria-modal="true" aria-label={title}>
-          <motion.div className="absolute inset-0 bg-black/60 backdrop-blur-[2px]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} />
+          <motion.div className="scrim absolute inset-0 bg-black/60 backdrop-blur-[2px]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose} />
           <motion.aside initial={{ x: '100%' }} animate={{ x: 0 }} exit={{ x: '100%' }} transition={{ type: 'spring', stiffness: 320, damping: 36 }}
             className={cn('absolute right-0 top-0 glass flex h-full w-full flex-col border-l', width)}>
             <div className="flex items-start justify-between shrink-0 border-b border-hair px-5 py-4">

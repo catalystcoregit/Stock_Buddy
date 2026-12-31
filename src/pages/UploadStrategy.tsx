@@ -37,8 +37,8 @@ function Stepper({ current }: { current: number }) {
   )
 }
 
-const strip = { cyan: 'bg-cyan', brand: 'bg-brand', down: 'bg-down', up: 'bg-up', warn: 'bg-warn' } as const
-const ruleInk = { cyan: 'text-cyan', brand: 'text-brand', down: 'text-down', up: 'text-up', warn: 'text-warn' } as const
+const strip = { cyan: 'bg-cyan', brand: 'bg-filter', down: 'bg-down', up: 'bg-up', warn: 'bg-warn' } as const
+const ruleInk = { cyan: 'text-cyan', brand: 'text-filter', down: 'text-down', up: 'text-up', warn: 'text-warn' } as const
 export function RuleCard({ rule, onEdit, onDelete, onAck, index = 0, readOnly }: { rule: ServerRule; onEdit?: () => void; onDelete?: () => void; onAck?: (b: boolean) => void; index?: number; readOnly?: boolean }) {
   const needsAck = rule.ambiguous && !rule.user_acknowledged
   const accent = ruleAccent(rule)

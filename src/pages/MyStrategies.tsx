@@ -64,7 +64,7 @@ export default function MyStrategies() {
       </>)}
     </Dropdown>
   )
-  const badge = (s: LiveStrategy) => <Badge tone={statusTone[s.status]} dot>{statusText[s.status]}</Badge>
+  const badge = (s: LiveStrategy) => <Badge tone={statusTone[s.status]} dot className={s.status === 'confirmed' ? 'stamp' : undefined}>{statusText[s.status]}</Badge>
 
   return (
     <div>

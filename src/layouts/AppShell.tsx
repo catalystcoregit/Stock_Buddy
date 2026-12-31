@@ -65,8 +65,8 @@ function GlobalSearch({ autoFocus, onDone }: { autoFocus?: boolean; onDone?: () 
   return (
     <div ref={ref} className="relative w-full">
       <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-mute" />
-      <input autoFocus={autoFocus} className="input !py-[7px] pl-9 pr-16 shadow-[inset_0_1px_3px_var(--well)]" placeholder="Search stocks" value={q} onChange={e => { setQ(e.target.value); setOpen(true) }} onFocus={() => setOpen(true)} aria-label="Global stock search" />
-      <kbd className="absolute right-3 top-1/2 hidden -translate-y-1/2 rounded border border-ink/10 bg-ink/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-mute lg:block">Ctrl K</kbd>
+      <input autoFocus={autoFocus} className="input !py-[7px] pl-9 pr-3 xl:pr-16 shadow-[inset_0_1px_3px_var(--well)]" placeholder="Search stocks" value={q} onChange={e => { setQ(e.target.value); setOpen(true) }} onFocus={() => setOpen(true)} aria-label="Global stock search" />
+      <kbd className="absolute right-3 top-1/2 hidden -translate-y-1/2 rounded border border-ink/10 bg-ink/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-mute xl:block">Ctrl K</kbd>
       {open && q && (
         <div className="glass edge absolute z-50 mt-2 w-full min-w-[300px] rounded-lg border p-1.5">
           {results.length === 0 && <div className={cn('px-3 py-4 text-center text-sm', err ? 'text-down' : 'text-mute')}>{err ?? (busy ? 'Searching…' : `No matches for “${q}”`)}</div>}
@@ -124,6 +124,13 @@ function Notifications() {
   )
 }
 
+function ThemeToggle() {
+  const { settings, updateSettings } = useApp()
+  const next = settings.theme === 'dark' ? 'light' : 'dark'
+  const label = next === 'light' ? 'Switch to bright theme' : 'Switch to dark theme'
+  return <button className="btn-ghost icon-btn !p-2" aria-label={label} title={label} onClick={() => updateSettings({ theme: next })}>{next === 'light' ? <Sun size={17} /> : <Moon size={17} />}</button>
+}
+
 function useHelp() {
   const { toast } = useApp()
   return [
@@ -135,19 +142,19 @@ function useHelp() {
 
 /** Desktop, 1024px and up. */
 function CommandBar() {
-  const { settings, updateSettings } = useApp()
+  const { settings } = useApp()
   const auth = useAuth(), go = useNavigate(), help = useHelp()
   const { pathname } = useLocation()
   const soonActive = comingSoon.some(i => i.to === pathname)
   const link = 'relative flex h-full items-center whitespace-nowrap px-3 text-[13px] font-medium transition-colors duration-150'
-  const bar = <span aria-hidden className="absolute inset-x-3 bottom-0 h-0.5 bg-gold" />
+  const bar = <span aria-hidden className="nav-mark absolute inset-x-3 bottom-0 h-0.5" />
   return (
     <div className="mx-auto hidden h-[60px] max-w-[1480px] items-center gap-4 px-6 lg:flex">
       <Link to="/upload" aria-label="Quantora home" className="shrink-0"><Logo /></Link>
-      <nav className="ml-2 flex h-full shrink-0 items-stretch" aria-label="Primary">
-        {modules.map(n => <NavLink key={n.to} to={n.to} className={({ isActive }) => cn(link, isActive ? 'text-ink' : 'text-mute hover:text-ink')}>{({ isActive }) => <>{n.label}{isActive && bar}</>}</NavLink>)}
+      <nav className="flex h-full shrink-0 xl:ml-2 items-stretch" aria-label="Primary">
+        {modules.map(n => <NavLink key={n.to} to={n.to} className={({ isActive }) => cn(link, isActive ? 'nav-on text-ink' : 'text-mute hover:text-ink')}>{({ isActive }) => <>{n.label}{isActive && bar}</>}</NavLink>)}
         <div className="flex h-full items-stretch [&>div]:flex [&>div>div]:flex">
-          <Dropdown align="left" width="w-60" trigger={open => <button className={cn(link, 'gap-1.5', soonActive ? 'text-ink' : 'text-mute hover:text-ink')} aria-expanded={open}>More<ChevronDown size={13} className={cn('transition-transform', open && 'rotate-180')} />{soonActive && bar}</button>}>
+          <Dropdown align="left" width="w-60" trigger={open => <button className={cn(link, 'gap-1.5', soonActive ? 'nav-on text-ink' : 'text-mute hover:text-ink')} aria-expanded={open}>More<ChevronDown size={13} className={cn('transition-transform', open && 'rotate-180')} />{soonActive && bar}</button>}>
             {close => (<>
               <div className="eyebrow flex items-center justify-between px-3 py-2.5">Coming soon<span className="num">{comingSoon.length}</span></div>
               {comingSoon.map(i => <MenuItem key={i.to} icon={<i.icon size={15} />} onClick={() => { close(); go(i.to) }}><span className={pathname === i.to ? 'text-brand' : 'text-mute'}>{i.label}</span></MenuItem>)}
@@ -158,6 +165,7 @@ function CommandBar() {
       <div className="ml-auto min-w-[120px] max-w-[260px] flex-1"><GlobalSearch /></div>
       <DataStatus />
       <div className="flex shrink-0 items-center gap-2">
+        <ThemeToggle />
         <Notifications />
         <Dropdown width="w-60" trigger={() => (
           <button className="flex h-9 w-9 items-center justify-center rounded-md border border-brand/30 bg-brand/10 text-xs font-semibold text-brand transition hover:bg-brand/20" aria-label="Profile menu">{initials(settings.name)}</button>
@@ -166,13 +174,12 @@ function CommandBar() {
             <div className="px-3 py-2"><div className="text-[13px] font-semibold">{settings.name}</div><div className="truncate text-xs text-mute">{settings.email}</div></div>
             <div className="my-1 h-px bg-hair" />
             <MenuItem icon={<User size={15} />} onClick={() => { close(); go('/settings') }}>Profile & settings</MenuItem>
-            <MenuItem icon={settings.theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />} onClick={() => updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })}>{settings.theme === 'dark' ? 'Light theme' : 'Dark theme'}</MenuItem>
             {help.map(h => <MenuItem key={h.label} icon={<h.icon size={15} />} onClick={() => { close(); h.run() }}>{h.label}</MenuItem>)}
             <div className="my-1 h-px bg-hair" />
             <MenuItem icon={<LogOut size={15} />} danger onClick={() => { close(); auth.signOut() }}>Sign out</MenuItem>
           </>)}
         </Dropdown>
-        <Link to="/backtest" className="btn-primary whitespace-nowrap"><Play size={14} />Run Backtest</Link>
+        <Link to="/backtest" className="btn-primary whitespace-nowrap"><Play size={14} className="hidden xl:block" />Run Backtest</Link>
       </div>
     </div>
   )
@@ -195,7 +202,7 @@ function MobileBar({ searching, setSearching }: { searching: boolean; setSearchi
 }
 
 function MobileMenu() {
-  const { mobileNav, setMobileNav, settings, updateSettings } = useApp()
+  const { mobileNav, setMobileNav, settings } = useApp()
   const auth = useAuth(), help = useHelp()
   const close = () => setMobileNav(false)
   useEffect(() => {
@@ -207,7 +214,7 @@ function MobileMenu() {
   }, [mobileNav, setMobileNav])
   const row = 'relative flex min-h-[44px] items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors'
   const item = (n: (typeof nav)[number], quiet?: boolean) => (
-    <NavLink key={n.to} to={n.to} onClick={close} className={({ isActive }) => cn(row, isActive ? 'bg-gradient-to-r from-brand/[0.14] to-transparent text-ink before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-gold' : quiet ? 'text-mute/80' : 'text-mute hover:text-ink')}>
+    <NavLink key={n.to} to={n.to} onClick={close} className={({ isActive }) => cn(row, isActive ? 'nav-on bg-gradient-to-r from-brand/[0.14] to-transparent text-ink before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:[background:var(--mark)]' : quiet ? 'text-mute/80' : 'text-mute hover:text-ink')}>
       <n.icon size={18} className="shrink-0" />{n.label}
     </NavLink>
   )
@@ -215,8 +222,8 @@ function MobileMenu() {
     <AnimatePresence>
       {mobileNav && (
         <div className="fixed inset-0 z-[80] lg:hidden" role="dialog" aria-modal="true" aria-label="Navigation">
-          <motion.div className="absolute inset-0 bg-black/60 backdrop-blur-[2px]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={close} />
-          <motion.aside initial={{ x: '-100%' }} animate={{ x: 0 }} exit={{ x: '-100%' }} transition={{ type: 'tween', duration: 0.24, ease: 'easeOut' }} className="glass absolute left-0 top-0 flex h-full w-[min(320px,86vw)] flex-col border-r">
+          <motion.div className="scrim absolute inset-0 bg-black/60 backdrop-blur-[2px]" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={close} />
+          <motion.aside initial={{ x: '-100%' }} animate={{ x: 0 }} exit={{ x: '-100%' }} transition={{ type: 'tween', duration: 0.24, ease: 'easeOut' }} className="glass sidebar absolute left-0 top-0 flex h-full w-[min(320px,86vw)] flex-col border-r">
             <div className="flex h-14 shrink-0 items-center justify-between border-b border-hair pl-4 pr-2"><Logo /><button autoFocus className="flex h-11 w-11 items-center justify-center rounded-md text-mute" onClick={close} aria-label="Close navigation"><X size={20} /></button></div>
             <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto p-3" aria-label="Primary">
               <div className="eyebrow px-3 pb-2.5 pt-2">Workspace</div>
@@ -234,7 +241,7 @@ function MobileMenu() {
               </div>
               <div className="flex gap-2">
                 <button className="btn-ghost flex-1" onClick={() => { close(); auth.signOut() }}><LogOut size={15} />Sign out</button>
-                <button className="btn-ghost icon-btn !p-2" aria-label="Toggle theme" onClick={() => updateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })}>{settings.theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</button>
+                <ThemeToggle />
                 <Notifications />
               </div>
             </div>
@@ -253,7 +260,7 @@ export default function AppShell() {
   return (
     <div className="relative flex min-h-screen flex-col">
       <div className="atmosphere pointer-events-none fixed inset-0" aria-hidden />
-      <header className="sticky top-0 z-40 border-b border-hair bg-bg/80 backdrop-blur-xl">
+      <header className="topbar sticky top-0 z-40 border-b border-hair bg-bg/80 backdrop-blur-xl">
         <CommandBar />
         <MobileBar searching={searching} setSearching={setSearching} />
       </header>

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import { notificationsMock, strategies as seed, type Strategy } from '../data/mock'
 import { api, type LiveStrategy, type SymbolHit } from '../lib/api'
 import { useAuth } from './AuthContext'
@@ -19,6 +19,7 @@ const defaults: Settings = {
   notifyReports: true, notifyBacktests: true, notifyExtraction: true, notifyEmail: false,
   theme: 'dark',
 }
+const savedTheme = (): Settings['theme'] => { try { return localStorage.getItem('q.theme') === 'light' ? 'light' : 'dark' } catch { return 'dark' } }
 export interface Toast { id: number; kind: 'success' | 'error' | 'info' | 'warning'; title: string; body?: string }
 
 export type LiveStock = Pick<SymbolHit, 'symbol' | 'exchange'> & { name?: string | null }
@@ -62,7 +63,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [selectedStrategy, setSelectedStrategy] = useState('s1')
   const [recent, setRecent] = useState(['TCS', 'RELIANCE', 'HDFCBANK'])
   const [watchlist, setWatch] = useState(['INFY', 'ICICIBANK', 'LT'])
-  const [settings, setSettings] = useState(defaults)
+  const [settings, setSettings] = useState<Settings>(() => ({ ...defaults, theme: savedTheme() }))
   const [collapsed, setCollapsed] = useState(false)
   const [mobileNav, setMobileNav] = useState(false)
   const [toasts, setToasts] = useState<Toast[]>([])
@@ -89,7 +90,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     mq.addEventListener('change', h)
     return () => mq.removeEventListener('change', h)
   }, [])
-  useEffect(() => { document.documentElement.setAttribute('data-theme', settings.theme) }, [settings.theme])
+  // Before paint, so a switch never shows a mix of both themes. index.html applies the saved one on load.
+  useLayoutEffect(() => { document.documentElement.setAttribute('data-theme', settings.theme); try { localStorage.setItem('q.theme', settings.theme) } catch { /* ignore */ } }, [settings.theme])
 
   const toast = useCallback((t: Omit<Toast, 'id'>) => {
     const id = Date.now() + Math.random()

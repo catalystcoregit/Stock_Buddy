@@ -91,7 +91,8 @@ export default function Backtesting() {
   })), [result, strategyName])
   const m = result?.metrics, ml = result?.ml
   const eq = useMemo(() => (result ? bucketSeries(result, bucket) : []), [result, bucket])
-  const eqColor = `rgb(var(--${(m?.netPnl ?? 0) < 0 ? 'down' : 'up'}))`
+  // The bright theme sets --equity, so its curve is always indigo.
+  const eqColor = `var(--equity, rgb(var(--${(m?.netPnl ?? 0) < 0 ? 'down' : 'up'})))`
   const monthly = result?.monthlyReturns ?? []
   const shown = useMemo(() => trades.filter(t =>
     (filter === 'All' || (filter === 'Winning' && t.pnl > 0) || (filter === 'Losing' && t.pnl < 0) || (filter === 'Target achieved' && t.outcome === 'Target Hit') || (filter === 'Stop loss triggered' && t.outcome === 'Stop Loss')) &&
