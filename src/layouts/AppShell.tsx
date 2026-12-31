@@ -24,7 +24,7 @@ export const nav = [
 const livePages = nav.map(n => n.to)
 
 const comingSoon = [
-  { to: '/', label: 'Overview', icon: LayoutDashboard },
+  { to: '/overview', label: 'Overview', icon: LayoutDashboard },
   { to: '/stocks', label: 'Stock Screener', icon: Radar },
   { to: '/analysis', label: 'Stock Analysis', icon: CandlestickChart },
   { to: '/paper-trading', label: 'Paper Trading', icon: Activity },
