@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from functools import lru_cache
 from typing import Annotated, Any, Literal, Optional
@@ -17,7 +18,7 @@ from starlette.exceptions import HTTPException
 
 from config import ApiError, get_settings
 from database import Repository, SqliteRepository, SupabaseRepository, safe_name, verify_user
-from models import BacktestRequest, Category, Rule, SaveRules, StrategyPatch, clean_text
+from models import BacktestRequest, Category, ConfirmBatch, ConfirmItem, Rule, SaveRules, StrategyPatch, clean_text
 from services.backtest_engine import Params, build_signals, run_backtest, to_bars
 from services.documents import MAX_BYTES, MIME, parse_document, tagged_pages, validation_report
 from services.groq_extractor import Strategy, extract_strategies
@@ -240,22 +241,47 @@ def extract(repo: Repo, sid: str) -> dict[str, Any]:
     return {"rules": strategies[0]["rules"], "strategies": strategies, "pageCount": doc.page_count, "warnings": doc.warnings + warnings, "model": settings.groq_model, "validation": validation_report(doc)}
 
 
-@app.put("/api/strategies/{sid}/rules")
-def save_rules(repo: Repo, sid: str, body: SaveRules) -> dict[str, Any]:
-    row = _strategy(repo, sid)
+def _save_rules(repo: Repository, row: dict[str, Any], rules: list[Rule], confirm: bool, details: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     quotes = {r["id"]: r for r in row["extracted_rules"]}
-    for rule in body.rules:  # the quote from the document can never be rewritten by the browser
+    for rule in rules:  # the quote from the document can never be rewritten by the browser
         if rule.id in quotes:
             rule.original_text, rule.source_page = quotes[rule.id]["original_text"], quotes[rule.id]["source_page"]
-    rules = normalize_all(body.rules)
-    if body.confirm and (problems := confirmation_problems(rules)):
+    rules = normalize_all(rules)
+    if confirm and (problems := confirmation_problems(rules)):
         raise ApiError(422, "NEEDS_REVIEW", problems[0], {"problems": problems})
-    saved = repo.replace_rules(sid, rules, body.confirm)
+    saved = repo.replace_rules(row["id"], rules, confirm)
     flagged = not rules or any(r.ambiguous and not r.user_acknowledged for r in rules)
     # "uploaded" is shown as "Draft": nothing left to review, but not confirmed either
-    status = "confirmed" if body.confirm else "needs_review" if flagged else "uploaded"
-    repo.update_strategy(sid, {"status": status, "extraction_error": None})
-    return {"rules": saved, "confirmed": body.confirm, "status": status}
+    status = "confirmed" if confirm else "needs_review" if flagged else "uploaded"
+    repo.update_strategy(row["id"], {**(details or {}), "status": status, "extraction_error": None})
+    return {"rules": saved, "confirmed": confirm, "status": status}
+
+
+@app.put("/api/strategies/{sid}/rules")
+def save_rules(repo: Repo, sid: str, body: SaveRules) -> dict[str, Any]:
+    return _save_rules(repo, _strategy(repo, sid), body.rules, body.confirm)
+
+
+@app.post("/api/strategies/confirm-batch")
+def confirm_batch(repo: Repo, body: ConfirmBatch) -> dict[str, Any]:
+    """Confirms every strategy of a document in one call. Each one is checked and saved on its own, so one that
+    still needs work is reported in `failed` and never holds back the others."""
+    items = list({item.id: item for item in body.strategies}.values())
+
+    def confirm(item: ConfirmItem) -> dict[str, Any]:
+        try:
+            row = _strategy(repo, item.id)
+            rules = item.rules if item.rules is not None else _rules(row)
+            details = item.model_dump(include={"name", "description", "category"}, exclude_none=True)
+            return {"id": item.id, "name": item.name or row["name"], **_save_rules(repo, row, rules, True, details)}
+        except ApiError as exc:
+            if exc.status == 401:
+                raise
+            return {"id": item.id, "name": item.name, "error": exc.message}
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        done = list(pool.map(confirm, items))
+    return {"confirmed": [d for d in done if "error" not in d], "failed": [d for d in done if "error" in d]}
 
 
 # ---------------------------------------------------------------- module 2: my strategies

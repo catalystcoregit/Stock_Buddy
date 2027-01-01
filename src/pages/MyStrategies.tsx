@@ -1,10 +1,10 @@
-import { useMemo, useState } from 'react'
+import { memo, useCallback, useDeferredValue, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { AnimatePresence, motion } from 'framer-motion'
-import { AlertTriangle, Copy, Edit3, Eye, FileText, FolderKanban, LayoutGrid, List, Loader2, MoreHorizontal, Pencil, Play, Plus, Search, Trash2 } from 'lucide-react'
+import { motion } from 'framer-motion'
+import { AlertTriangle, Copy, Edit3, Eye, FileText, FolderKanban, LayoutGrid, List, Loader2, MoreHorizontal, Pencil, Play, Plus, RotateCw, Search, ShieldCheck, Trash2 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { api, ApiError, type LiveStrategy, type ServerRule } from '../lib/api'
-import { blankRule } from '../lib/rules'
+import { blankRule, needsReview } from '../lib/rules'
 import { Badge, Card, CardSkeleton, Dropdown, EmptyState, ErrorState, Field, MenuItem, PageHeader, Select } from '../components/ui/primitives'
 import { ConfirmDialog, Drawer, Modal } from '../components/ui/overlays'
 import { CATEGORIES, RuleCard, RuleEditor } from './UploadStrategy'
@@ -12,6 +12,62 @@ import { cn, fmtDate } from '../lib/utils'
 
 const statusTone = { confirmed: 'up', needs_review: 'warn', uploaded: 'neutral', extracting: 'brand', failed: 'down' } as const
 const statusText = { confirmed: 'Confirmed', needs_review: 'Needs review', uploaded: 'Draft', extracting: 'Extracting', failed: 'Failed' } as const
+
+/** What the card's main button does: a confirmed strategy can be tested, anything else has to be reviewed or read again first. */
+type Action = 'view' | 'edit' | 'confirm' | 'details' | 'duplicate' | 'backtest' | 'delete' | 'read'
+type Act = (a: Action, s: LiveStrategy) => void
+const reading = (s: LiveStrategy) => s.status === 'extracting' && Date.now() - new Date(s.updated_at).getTime() < 180_000
+const mainAction = (s: LiveStrategy): Action => (s.status === 'confirmed' ? 'backtest' : !s.rule_count && s.pdf_filename && ['failed', 'uploaded', 'extracting'].includes(s.status) ? 'read' : 'edit')
+
+const StatusBadge = ({ s }: { s: LiveStrategy }) => <Badge tone={statusTone[s.status]} dot className={s.status === 'confirmed' ? 'stamp' : undefined}>{statusText[s.status]}</Badge>
+
+function MainButton({ s, act, className }: { s: LiveStrategy; act: Act; className?: string }) {
+  if (reading(s)) return <button className={cn('btn-ghost !py-2.5', className)} disabled><Loader2 size={14} className="animate-spin" />Reading document</button>
+  const a = mainAction(s)
+  return a === 'backtest' ? <button className={cn('btn-gold', className)} onClick={() => act(a, s)}><Play size={14} />Run Backtest</button>
+    : a === 'read' ? <button className={cn('btn-review', className)} onClick={() => act(a, s)}><RotateCw size={14} />Read document again</button>
+    : <button className={cn('btn-review', className)} onClick={() => act(a, s)}><ShieldCheck size={15} />Review & Confirm</button>
+}
+
+function StrategyMenu({ s, act }: { s: LiveStrategy; act: Act }) {
+  const item = (a: Action, label: string, icon: JSX.Element, close: () => void, danger?: boolean) => <MenuItem icon={icon} danger={danger} onClick={() => { close(); act(a, s) }}>{label}</MenuItem>
+  return (
+    <Dropdown width="w-56" trigger={() => <button className="icon-btn rounded-md border border-transparent p-1.5 text-mute transition hover:border-hair hover:bg-elev/60 hover:text-ink" aria-label={`Actions for ${s.name}`}><MoreHorizontal size={17} /></button>}>
+      {close => (<>
+        {s.status === 'confirmed' && item('backtest', 'Run Backtest', <Play size={15} />, close)}
+        {s.status !== 'confirmed' && s.rule_count > 0 && item('confirm', 'Confirm Strategy', <ShieldCheck size={15} />, close)}
+        {item('edit', 'Edit & Review Rules', <Edit3 size={15} />, close)}
+        {item('view', 'View strategy', <Eye size={15} />, close)}
+        {item('details', 'Edit details', <Pencil size={15} />, close)}
+        {item('duplicate', 'Duplicate', <Copy size={15} />, close)}
+        <div className="my-1 h-px bg-hair" />
+        {item('delete', 'Delete', <Trash2 size={15} />, close, true)}
+      </>)}
+    </Dropdown>
+  )
+}
+
+const StrategyCard = memo(function StrategyCard({ s, index, act }: { s: LiveStrategy; index: number; act: Act }) {
+  return (
+    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(index, 8) * 0.03, duration: 0.2 }} className="surface lift flex flex-col p-5">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0"><div className="mb-3 flex flex-wrap items-center gap-2"><StatusBadge s={s} /><span className="eyebrow">{s.category}</span></div><h3 className="truncate text-[15px] font-semibold" title={s.name}>{s.name}</h3></div><StrategyMenu s={s} act={act} />
+      </div>
+      <p className="mt-1.5 line-clamp-2 min-h-[2.4rem] text-xs leading-relaxed text-mute">{s.description || 'No description'}</p>
+      <div className="mb-4 mt-3 flex items-center gap-1.5 text-[11px] text-mute"><FileText size={13} className="shrink-0 text-brand" /><span className="num truncate" title={s.pdf_filename ?? undefined}>{s.pdf_filename ?? 'No PDF'}</span></div>
+      {s.status === 'failed' && s.extraction_error && <p className="mb-4 text-xs leading-relaxed text-down">{s.extraction_error}</p>}
+      <dl className="well mt-auto grid grid-cols-[0.8fr_1.2fr_1.5fr] divide-x divide-hair">
+        {([['Rules', s.rule_count, undefined], ['PDF pages', s.page_count ?? 'n/a', undefined], ['Updated', fmtDate(s.updated_at), `Created ${fmtDate(s.created_at)}`]] as const).map(([k, v, tip]) => (
+          <div key={k} className="min-w-0 px-2.5 py-2.5" title={tip}><dt className="eyebrow whitespace-nowrap !text-[9px] !tracking-[0.08em]">{k}</dt><dd className="num mt-2 whitespace-nowrap text-xs font-medium">{v}</dd></div>
+        ))}
+      </dl>
+      <MainButton s={s} act={act} className="mt-3 w-full" />
+    </motion.div>
+  )
+}, (a, b) => a.s === b.s && a.act === b.act)
+const StrategyRow = memo(function StrategyRow({ s, act }: { s: LiveStrategy; act: Act }) {
+  return <tr className="!cursor-default"><td className="td"><div className="max-w-[260px] truncate font-semibold" title={s.name}>{s.name}</div><div className="text-xs text-mute">{s.category}</div></td><td className="td num max-w-[220px] truncate text-mute" title={s.pdf_filename ?? undefined}>{s.pdf_filename}</td><td className="td num">{s.rule_count}</td><td className="td num text-mute">{fmtDate(s.created_at)}</td><td className="td num text-mute">{fmtDate(s.updated_at)}</td><td className="td"><StatusBadge s={s} /></td><td className="td"><MainButton s={s} act={act} className="whitespace-nowrap !py-1.5 !text-xs" /></td><td className="td"><StrategyMenu s={s} act={act} /></td></tr>
+})
 
 export default function MyStrategies() {
   const { liveStrategies, liveLoading, liveError, refreshLive, toast, setLiveStrategyId } = useApp()
@@ -25,46 +81,54 @@ export default function MyStrategies() {
   const [deleting, setDeleting] = useState<LiveStrategy | null>(null)
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null)
 
+  const term = useDeferredValue(q).trim().toLowerCase()
   const list = useMemo(() => {
-    const l = liveStrategies.filter(s => (cat === 'All categories' || s.category === cat) && (stat === 'All statuses' || statusText[s.status] === stat) && (s.name + (s.pdf_filename ?? '')).toLowerCase().includes(q.toLowerCase()))
+    const l = liveStrategies.filter(s => (cat === 'All categories' || s.category === cat) && (stat === 'All statuses' || statusText[s.status] === stat) && (s.name + (s.pdf_filename ?? '')).toLowerCase().includes(term))
     const by: Record<string, (a: LiveStrategy, b: LiveStrategy) => number> = {
       'Newest modified': (a, b) => b.updated_at.localeCompare(a.updated_at), 'Newest created': (a, b) => b.created_at.localeCompare(a.created_at),
       'Oldest created': (a, b) => a.created_at.localeCompare(b.created_at), 'Name A–Z': (a, b) => a.name.localeCompare(b.name),
     }
     return [...l].sort(by[sort])
-  }, [liveStrategies, q, cat, stat, sort])
+  }, [liveStrategies, term, cat, stat, sort])
 
   const run = async (f: () => Promise<unknown>, ok: string) => {
     setBusy(true); setErr(null)
     try { await f(); await refreshLive(); toast({ kind: 'success', title: ok }); return true } catch (e) { const m = e instanceof ApiError ? e.message : 'Action failed'; setErr(m); toast({ kind: 'error', title: m }); return false } finally { setBusy(false) }
   }
-  const analyze = (s: LiveStrategy) => {
-    if (s.status !== 'confirmed') { toast({ kind: 'warning', title: 'Confirm this strategy first', body: 'Open Edit rules, review, and confirm before backtesting.' }); return }
-    setLiveStrategyId(s.id); nav('/backtest')
+  const load = async (s: LiveStrategy) => { try { return (await api.strategy(s.id)).strategy } catch (e) { toast({ kind: 'error', title: (e as Error).message }); return null } }
+  const openRules = async (s: LiveStrategy) => { const full = await load(s); if (full) { setErr(null); setEditing({ s, rules: full.extracted_rules }) } }
+  /** Confirms straight away when nothing is open. Otherwise it shows the rules that still need a decision. */
+  const confirmNow = async (s: LiveStrategy) => {
+    const full = await load(s)
+    if (!full) return
+    const open = full.extracted_rules.filter(needsReview).length
+    if (!open && await run(() => api.saveRules(s.id, full.extracted_rules, true), 'Strategy confirmed')) return
+    setEditing({ s, rules: full.extracted_rules })
+    if (open) toast({ kind: 'warning', title: `${open} rule${open === 1 ? '' : 's'} to check first`, body: 'Tick or edit the marked rules, then press Confirm Strategy.' })
   }
-  const openRules = async (s: LiveStrategy, mode: 'view' | 'edit') => {
-    try { const { strategy } = await api.strategy(s.id); if (mode === 'view') setViewing(strategy); else setEditing({ s, rules: strategy.extracted_rules }) } catch (e) { toast({ kind: 'error', title: (e as Error).message }) }
+  const perform: Act = (a, s) => {
+    if (a === 'backtest') { setLiveStrategyId(s.id); nav('/backtest') }
+    else if (a === 'view') void load(s).then(full => full && setViewing(full))
+    else if (a === 'edit') void openRules(s)
+    else if (a === 'confirm') void confirmNow(s)
+    else if (a === 'details') { setRenaming(s); setForm({ name: s.name, category: s.category, description: s.description }) }
+    else if (a === 'duplicate') void run(() => api.duplicateStrategy(s.id), 'Strategy duplicated')
+    else if (a === 'delete') setDeleting(s)
+    else if (a === 'read') { toast({ kind: 'info', title: 'Reading the document again', body: 'This usually takes a few seconds.' }); void run(() => api.extract(s.id), 'Rules extracted').then(ok => { if (!ok) void refreshLive() }) }
   }
+  // Cards get one callback that never changes, so typing in the search box only redraws what it filters.
+  const latest = useRef(perform); latest.current = perform
+  const act = useCallback<Act>((a, s) => latest.current(a, s), [])
+  const current = useRef(editing); current.current = editing
+  const editRule = useCallback((i: number) => { if (current.current) setRuleEdit({ i, rule: current.current.rules[i] }) }, [])
+  const dropRule = useCallback((i: number) => setEditing(e => e && { ...e, rules: e.rules.filter((_, k) => k !== i) }), [])
+  const ackRule = useCallback((i: number, b: boolean) => setEditing(e => e && { ...e, rules: e.rules.map((x, k) => (k === i ? { ...x, user_acknowledged: b } : x)) }), [])
+  const open = editing?.rules.filter(needsReview).length ?? 0
   const saveEdits = async (confirm: boolean) => {
     if (!editing) return
-    const ok = await run(() => api.saveRules(editing.s.id, editing.rules, confirm), confirm ? 'Rules saved and confirmed' : 'Saved as draft')
+    const ok = await run(() => api.saveRules(editing.s.id, editing.rules, confirm), confirm ? 'Strategy confirmed' : 'Saved as draft')
     if (ok) setEditing(null)
   }
-
-  const menu = (s: LiveStrategy) => (
-    <Dropdown width="w-52" trigger={() => <button className="icon-btn rounded-md border border-transparent p-1.5 text-mute transition hover:border-hair hover:bg-elev/60 hover:text-ink" aria-label={`Actions for ${s.name}`}><MoreHorizontal size={17} /></button>}>
-      {close => (<>
-        <MenuItem icon={<Eye size={15} />} onClick={() => { close(); openRules(s, 'view') }}>View strategy</MenuItem>
-        <MenuItem icon={<Edit3 size={15} />} onClick={() => { close(); openRules(s, 'edit') }}>Edit rules</MenuItem>
-        <MenuItem icon={<Pencil size={15} />} onClick={() => { close(); setRenaming(s); setForm({ name: s.name, category: s.category, description: s.description }) }}>Edit details</MenuItem>
-        <MenuItem icon={<Copy size={15} />} onClick={() => { close(); run(() => api.duplicateStrategy(s.id), 'Strategy duplicated') }}>Duplicate</MenuItem>
-        <MenuItem icon={<Play size={15} />} onClick={() => { close(); analyze(s) }}>Run Backtest</MenuItem>
-        <div className="my-1 h-px bg-hair" />
-        <MenuItem icon={<Trash2 size={15} />} danger onClick={() => { close(); setDeleting(s) }}>Delete</MenuItem>
-      </>)}
-    </Dropdown>
-  )
-  const badge = (s: LiveStrategy) => <Badge tone={statusTone[s.status]} dot className={s.status === 'confirmed' ? 'stamp' : undefined}>{statusText[s.status]}</Badge>
 
   return (
     <div>
@@ -85,32 +149,13 @@ export default function MyStrategies() {
         : list.length === 0 ? <EmptyState icon={<FolderKanban size={26} />} title={liveStrategies.length ? 'No strategies match' : 'No strategies yet'} body={liveStrategies.length ? 'Try a different search or filter.' : 'Upload a PDF of your trading rules to create your first strategy.'} action={<Link to="/upload" className="btn-primary">Upload PDF</Link>} />
         : view === 'Grid' ? (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            <AnimatePresence>
-              {list.map((s, i) => (
-                <motion.div layout="position" key={s.id} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, scale: 0.95 }} transition={{ delay: i * 0.04 }} className="surface lift flex flex-col p-5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0"><div className="mb-3 flex flex-wrap items-center gap-2">{badge(s)}<span className="eyebrow">{s.category}</span></div><h3 className="truncate text-[15px] font-semibold" title={s.name}>{s.name}</h3></div>{menu(s)}
-                  </div>
-                  <p className="mt-1.5 line-clamp-2 min-h-[2.4rem] text-xs leading-relaxed text-mute">{s.description || 'No description'}</p>
-                  <div className="mb-4 mt-3 flex items-center gap-1.5 text-[11px] text-mute"><FileText size={13} className="shrink-0 text-brand" /><span className="num truncate" title={s.pdf_filename ?? undefined}>{s.pdf_filename ?? 'No PDF'}</span></div>
-                  {s.status === 'failed' && s.extraction_error && <p className="mb-4 text-xs leading-relaxed text-down">{s.extraction_error}</p>}
-                  <dl className="well mt-auto grid grid-cols-[0.8fr_1.2fr_1.5fr] divide-x divide-hair">
-                    {([['Rules', s.rule_count, undefined], ['PDF pages', s.page_count ?? 'n/a', undefined], ['Updated', fmtDate(s.updated_at), `Created ${fmtDate(s.created_at)}`]] as const).map(([k, v, tip]) => (
-                      <div key={k} className="min-w-0 px-2.5 py-2.5" title={tip}><dt className="eyebrow whitespace-nowrap !text-[9px] !tracking-[0.08em]">{k}</dt><dd className="num mt-2 whitespace-nowrap text-xs font-medium">{v}</dd></div>
-                    ))}
-                  </dl>
-                  <button className={cn('mt-3 w-full', s.status === 'confirmed' ? 'btn-gold' : 'btn-ghost !py-2.5 !text-mute')} onClick={() => analyze(s)}><Play size={14} />Run Backtest</button>
-                </motion.div>
-              ))}
-            </AnimatePresence>
+            {list.map((s, i) => <StrategyCard key={s.id} s={s} index={i} act={act} />)}
           </div>
         ) : (
           <Card pad={false} className="overflow-x-auto">
             <table className="w-full">
-              <thead className="border-b border-hair bg-well"><tr>{['Strategy', 'PDF', 'Rules', 'Created', 'Modified', 'Status', ''].map(h => <th key={h} className="th">{h}</th>)}</tr></thead>
-              <tbody className="rows divide-y divide-hair">{list.map(s => (
-                <tr key={s.id} className="!cursor-default"><td className="td"><div className="max-w-[260px] truncate font-semibold" title={s.name}>{s.name}</div><div className="text-xs text-mute">{s.category}</div></td><td className="td num max-w-[220px] truncate text-mute" title={s.pdf_filename ?? undefined}>{s.pdf_filename}</td><td className="td num">{s.rule_count}</td><td className="td num text-mute">{fmtDate(s.created_at)}</td><td className="td num text-mute">{fmtDate(s.updated_at)}</td><td className="td">{badge(s)}</td><td className="td">{menu(s)}</td></tr>
-              ))}</tbody>
+              <thead className="border-b border-hair bg-well"><tr>{['Strategy', 'PDF', 'Rules', 'Created', 'Modified', 'Status', '', ' '].map(h => <th key={h} className="th">{h}</th>)}</tr></thead>
+              <tbody className="rows divide-y divide-hair">{list.map(s => <StrategyRow key={s.id} s={s} act={act} />)}</tbody>
             </table>
           </Card>
         )}
@@ -120,15 +165,17 @@ export default function MyStrategies() {
           <div className="space-y-5">
             <p className="text-sm text-mute">{viewing.description || 'No description'}</p>
             <div className="space-y-3">{viewing.extracted_rules.map((r, i) => <RuleCard key={r.id} rule={r} index={i} readOnly />)}</div>
-            <button className="btn-primary w-full" onClick={() => { analyze(viewing); setViewing(null) }}><Play size={15} />Run Backtest</button>
+            <MainButton s={viewing} act={(a, x) => { setViewing(null); act(a, x) }} className="w-full" />
           </div>
         )}
       </Drawer>
 
-      <Modal open={!!editing} onClose={() => setEditing(null)} width="max-w-3xl" title={`Edit rules · ${editing?.s.name ?? ''}`}
-        footer={<><button className="btn-ghost" onClick={() => setRuleEdit({ i: null, rule: blankRule() })}><Plus size={14} />Add rule</button><button className="btn-ghost" disabled={busy} onClick={() => saveEdits(false)}>Save draft</button><button className="btn-primary" disabled={busy || !editing?.rules.length || editing.rules.some(r => r.metric === 'unsupported' || (r.ambiguous && !r.user_acknowledged))} onClick={() => saveEdits(true)}>{busy && <Loader2 size={14} className="animate-spin" />}Save & confirm</button></>}>
+      <Modal open={!!editing} onClose={() => setEditing(null)} width="max-w-3xl" title={`${editing?.s.status === 'confirmed' ? 'Edit rules' : 'Review & confirm'} · ${editing?.s.name ?? ''}`}
+        footer={<><button className="btn-ghost" onClick={() => setRuleEdit({ i: null, rule: blankRule() })}><Plus size={14} />Add rule</button><button className="btn-ghost" disabled={busy} onClick={() => saveEdits(false)}>Save draft</button><button className="btn-primary" disabled={busy || !editing?.rules.length || open > 0} onClick={() => saveEdits(true)}>{busy ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={15} />}{editing?.s.status === 'confirmed' ? 'Save & confirm' : 'Confirm Strategy'}</button></>}>
+        {open > 0 && <p className="mb-4 flex items-start gap-2 rounded-md border border-warn/30 bg-warn/[0.07] p-3 text-xs leading-relaxed text-warn"><AlertTriangle size={14} className="mt-0.5 shrink-0" />{open} rule{open === 1 ? '' : 's'} still need{open === 1 ? 's' : ''} your decision. Tick, edit or delete {open === 1 ? 'it' : 'them'} to confirm this strategy.</p>}
+        {err && <p role="alert" className="mb-4 rounded-md border border-down/30 bg-down/10 p-3 text-xs leading-relaxed text-down">{err}</p>}
         <div className="grid gap-3 sm:grid-cols-2">
-          {editing?.rules.map((r, i) => <RuleCard key={r.id ?? i} rule={r} index={i} onEdit={() => setRuleEdit({ i, rule: r })} onDelete={() => setEditing({ ...editing, rules: editing.rules.filter((_, k) => k !== i) })} onAck={b => setEditing({ ...editing, rules: editing.rules.map((x, k) => (k === i ? { ...x, user_acknowledged: b } : x)) })} />)}
+          {editing?.rules.map((r, i) => <RuleCard key={r.id ?? i} rule={r} index={i} onEdit={editRule} onDelete={dropRule} onAck={ackRule} />)}
           {editing?.rules.length === 0 && <div className="sm:col-span-2"><EmptyState title="No rules" body="Add a rule to get started." /></div>}
         </div>
       </Modal>

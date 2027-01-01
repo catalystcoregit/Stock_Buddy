@@ -5,7 +5,7 @@ import {
   BarChart3, Bell, BookOpen, CandlestickChart, ChevronDown, FileText, FlaskConical, FolderKanban, History,
   LayoutDashboard, LineChart, LogOut, Menu, Moon, MoreHorizontal, Play, Search, Settings as SettingsIcon, ShieldCheck, Sun, Upload, User, X, Radar, Activity, Clock3,
 } from 'lucide-react'
-import { useApp } from '../context/AppContext'
+import { useApp, useMessages } from '../context/AppContext'
 import { useAuth } from '../context/AuthContext'
 import { api, type Health } from '../lib/api'
 import { useSymbolSearch } from '../components/StockPicker'
@@ -100,7 +100,7 @@ export const initials = (name: string) => name.trim().split(/\s+/).map(x => x[0]
 const modules = nav.slice(0, 3)
 
 function Notifications() {
-  const { notifications, markAllRead } = useApp()
+  const { notifications, markAllRead } = useMessages()
   const unread = notifications.filter(n => n.unread).length
   return (
     <Dropdown width="w-80" trigger={() => (

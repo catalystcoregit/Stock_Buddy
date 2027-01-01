@@ -138,15 +138,19 @@ def confirmation_problems(rules: list[Rule]) -> list[str]:
     problems = []
     for i, r in enumerate(rules, 1):
         if r.metric == "unsupported":
-            problems.append(f'Rule {i} ("{r.original_text[:60]}") is not supported. Edit or delete it.')
+            if not r.user_acknowledged:  # acknowledged: it stays with the strategy and every backtest reports it as left out
+                problems.append(f'Rule {i} ("{r.original_text[:60]}") cannot be tested. Edit it, delete it, or choose to leave it out of backtests.')
         elif r.ambiguous and not r.user_acknowledged:
             problems.append(f"Rule {i} needs review: {r.ambiguity_note}")
         elif r.metric not in PARAMETER_METRICS and r.value is None and not r.compare_metric:
             problems.append(f"Rule {i} has no threshold.")
         elif r.metric in PARAMETER_METRICS and r.value is None:
             problems.append(f"Rule {i} has no value.")
-    if not any(r.rule_type in ("entry", "filter") for r in rules):
+    entries = [r for r in rules if r.rule_type in ("entry", "filter")]
+    if not entries:
         problems.append("At least one entry or filter rule is required.")
+    elif all(r.metric == "unsupported" for r in entries):
+        problems.append("None of the entry rules can be tested. Edit at least one of them.")
     return problems
 
 
