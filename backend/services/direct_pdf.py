@@ -62,5 +62,5 @@ def reading_notes(rules: list[Rule], saved: dict[str, Any], target: float, stop:
     if missing:
         notes.append(f"This PDF does not state a percentage for the {' or the '.join(missing)}, so the value from the form was used.")
     if saved["maxHoldingDays"] is None and hold:
-        notes.append(f"This PDF does not state a holding limit, so the {hold} trading days from the form were used.")
+        notes.append(f"This PDF does not state a holding limit, so the {hold} trading day(s) chosen on the page were used.")
     return notes

@@ -24,6 +24,7 @@ from services.direct_pdf import compile_strategies, has_testable_entry, is_curre
 from services.documents import MAX_BYTES, MIME, parse_document, tagged_pages, validation_report
 from services.groq_extractor import Strategy, extract_strategies
 from services.ml_model import score_trades
+from services.risk import STYLES, holding_notes, position_size
 from services.rules import confirmation_problems, normalize_all, share_stochastic_lookback, strategy_params
 from services.yahoo_client import PROVIDER, YahooFinanceClient
 
@@ -512,13 +513,18 @@ def create_backtest(repo: Repo, market: Market, req: BacktestRequest) -> dict[st
         target, stop, hold = (form if form is not None else own for own, form in ((saved["targetPct"], target), (saved["stopLossPct"], stop), (saved["maxHoldingDays"], hold)))
     if target is None or stop is None:
         raise ApiError(400, "MISSING_EXITS", "Enter a target and a stop-loss. This strategy does not define them.")
+    if req.trading_style:  # picked on the page, where the document's own period is only the starting point
+        hold = req.max_hold_days or STYLES[req.trading_style][1]
+        warnings += holding_notes(req.trading_style, hold, saved["maxHoldingDays"])
     if req.pdf_id:
         warnings += reading_notes(rules, saved, target, stop, hold)
+    position = position_size(req.risk_per_trade_pct, stop) if req.risk_per_trade_pct else req.position_pct
     end = min(req.end, date.today())
     p = Params(
-        start=req.start.isoformat(), end=end.isoformat(), initial_capital=req.initial_capital, position_pct=req.position_pct, target_pct=target, stop_pct=stop,
+        start=req.start.isoformat(), end=end.isoformat(), initial_capital=req.initial_capital, position_pct=position, target_pct=target, stop_pct=stop,
         max_hold=hold or None, commission_pct=req.commission_pct, slippage_pct=req.slippage_pct,
         ambiguous_bar=conflict or ("target" if saved["conflictResolution"] == "target_first" else "stop"), exit_basis=saved["exitBasis"],
+        same_day=req.trading_style == "intraday",
     )
     symbol = req.symbol.upper()
     df, info = market.daily(symbol, req.exchange, req.start - timedelta(days=WARMUP_DAYS + ML_HISTORY_DAYS), end)
@@ -556,7 +562,7 @@ def create_backtest(repo: Repo, market: Market, req: BacktestRequest) -> dict[st
         warnings.append(f"Only {len(result['trades'])} trade(s): too few for the win rate to be reliable.")
 
     params = {"start": p.start, "end": p.end, "initialCapital": p.initial_capital, "positionPct": p.position_pct, "targetPct": target, "stopPct": stop, "maxHoldDays": p.max_hold,
-              "commissionPct": p.commission_pct, "slippagePct": p.slippage_pct, "ambiguousBar": p.ambiguous_bar, "exitBasis": p.exit_basis,
+              "commissionPct": p.commission_pct, "slippagePct": p.slippage_pct, "ambiguousBar": p.ambiguous_bar, "exitBasis": p.exit_basis, "riskPerTradePct": req.risk_per_trade_pct, "tradingStyle": req.trading_style,
               **({"pdfStrategy": part} if part else {})}
     stock = {"symbol": symbol, "exchange": req.exchange, "name": None, "currency": info["currency"]}
     response = {

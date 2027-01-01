@@ -88,7 +88,7 @@ export function TradeDrawer({ trade, onClose }: { trade: Trade | null; onClose: 
             </ResponsiveContainer>
           </div>
           <dl className="grid grid-cols-2 gap-3 text-sm">
-            {([['Entry date', fmtDate(trade.entryDate)], ['Exit date', fmtDate(trade.exitDate)], ['Entry price', inr(trade.entry, 2)], ['Exit price', inr(trade.exit, 2)], ['Target', inr(trade.target, 2)], ['Stop loss', inr(trade.stop, 2)], ['Holding period', `${trade.holdDays} ${trade.pricePath ? 'trading days' : 'days'}`], ['Position value', inr(trade.entry * trade.qty)], ...(trade.fees != null ? [['Fees, both sides', inr(trade.fees, 2)]] : []), ...(trade.winProbability != null ? [['ML win probability', pct(trade.winProbability * 100, 0)]] : [])] as [string, string][]).map(([k, v]) => (
+            {([['Entry date', fmtDate(trade.entryDate)], ['Exit date', fmtDate(trade.exitDate)], ['Entry price', inr(trade.entry, 2)], ['Exit price', inr(trade.exit, 2)], ['Target', inr(trade.target, 2)], ['Stop loss', inr(trade.stop, 2)], ['Holding period', trade.holdDays === 0 ? 'Same day' : `${trade.holdDays} ${trade.pricePath ? 'trading days' : 'days'}`], ['Position value', inr(trade.entry * trade.qty)], ...(trade.fees != null ? [['Fees, both sides', inr(trade.fees, 2)]] : []), ...(trade.winProbability != null ? [['ML win probability', pct(trade.winProbability * 100, 0)]] : [])] as [string, string][]).map(([k, v]) => (
               <div key={k} className="well p-3"><dt className="text-[11px] text-mute">{k}</dt><dd className="num mt-1 font-medium">{v}</dd></div>
             ))}
           </dl>

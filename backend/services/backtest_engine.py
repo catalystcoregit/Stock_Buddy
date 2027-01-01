@@ -30,6 +30,7 @@ class Params:
     slippage_pct: float
     ambiguous_bar: str = "stop"   # which level counts when one candle touches both
     exit_basis: str = "intraday"  # "intraday" = high/low touch, "close" = closing price only
+    same_day: bool = False        # close every trade by the close of its entry day
 
 
 @dataclass(frozen=True)
@@ -146,7 +147,7 @@ def simulate_trade(b: Bars, e: int, p: Params) -> tuple[float, float, float, Exi
                 return fill, target, stop, Exit(j, target, "Target Hit", hit_stop)
         if b.exit_at_close[j]:
             return fill, target, stop, Exit(j, c, "Signal Exit")
-        if p.max_hold and j - e >= p.max_hold:
+        if p.same_day or (p.max_hold and j - e >= p.max_hold):
             return fill, target, stop, Exit(j, c, "Time Exit")
     return fill, target, stop, Exit(last, b.close[last], "End of Data")
 
