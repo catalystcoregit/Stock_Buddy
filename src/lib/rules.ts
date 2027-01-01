@@ -28,6 +28,8 @@ export const ruleValue = (r: ServerRule) => {
   if (r.metric === 'conflict_resolution') return r.value === 1 ? 'Target' : 'Stop-loss'
   return `${r.value}${['roe', 'revenue_growth', 'dividend_yield', 'roc', 'target_pct', 'stop_loss_pct'].includes(r.metric) ? '%' : r.metric === 'max_holding_days' ? ' trading days' : ''}`
 }
+/** Needs a decision from the user before its strategy can be confirmed: an unclear rule, or one the app cannot test. */
+export const needsReview = (r: ServerRule) => !r.user_acknowledged && (r.ambiguous || r.metric === 'unsupported')
 export const blankRule = (): ServerRule => ({ rule_type: 'entry', metric: 'rsi', period: 14, operator: '<', value: 30, compare_metric: null, compare_period: null, original_text: 'Added manually', source_page: null, confidence: 1, ambiguous: false, ambiguity_note: null })
 
 /** Short names for the formula chip on a rule card. */

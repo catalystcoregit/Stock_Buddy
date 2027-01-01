@@ -32,6 +32,7 @@ export interface ServerRule {
   confidence: number; ambiguous: boolean; ambiguity_note?: string | null; user_acknowledged?: boolean; confirmed?: boolean
 }
 export interface ExtractedStrategy { id: string; name: string; rules: ServerRule[] }
+export interface BatchResult { confirmed: { id: string; name: string; rules: ServerRule[] }[]; failed: { id: string; name: string | null; error: string }[] }
 export interface LiveStrategy {
   id: string; name: string; description: string; category: string; pdf_filename: string | null; pdf_size_bytes: number | null; page_count: number | null
   status: 'uploaded' | 'extracting' | 'needs_review' | 'confirmed' | 'failed'; extraction_error: string | null; created_at: string; updated_at: string
@@ -107,6 +108,9 @@ export const api = {
   /** A document can hold several strategies. The first one is the uploaded strategy; the others were saved as strategies of their own. */
   extract: (id: string) => py<{ rules: ServerRule[]; strategies?: ExtractedStrategy[]; pageCount: number | null; warnings: string[]; model: string }>(`/strategies/${id}/extract`, { method: 'POST' }),
   saveRules: (id: string, rules: ServerRule[], confirm: boolean) => py<{ rules: ServerRule[]; confirmed: boolean; status: LiveStrategy['status'] }>(`/strategies/${id}/rules`, json('PUT', { rules, confirm })),
+
+  /** Confirms every strategy of a document at once. `failed` lists the ones that still need work. */
+  confirmBatch: (strategies: { id: string; name?: string; description?: string; category?: string; rules?: ServerRule[] }[]) => py<BatchResult>('/strategies/confirm-batch', json('POST', { strategies })),
 
   // Module 2: My Strategies
   strategies: () => py<{ strategies: LiveStrategy[] }>('/strategies'),

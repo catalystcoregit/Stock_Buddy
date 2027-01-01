@@ -62,4 +62,10 @@ function Gate() {
   )
 }
 
+// After a new release, a tab that was left open asks for files that no longer exist. Load the new version, once.
+window.addEventListener('vite:preloadError', () => {
+  try { if (Date.now() - Number(sessionStorage.getItem('q.reloaded') ?? 0) < 60_000) return; sessionStorage.setItem('q.reloaded', String(Date.now())) } catch { return }
+  window.location.reload()
+})
+
 ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><ErrorBoundary><AuthProvider><Gate /></AuthProvider></ErrorBoundary></React.StrictMode>)

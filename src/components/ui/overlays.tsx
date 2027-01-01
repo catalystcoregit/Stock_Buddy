@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react'
-import { useApp } from '../../context/AppContext'
+import { useMessages } from '../../context/AppContext'
 import { cn } from '../../lib/utils'
 
 function useEsc(open: boolean, onClose: () => void) {
@@ -71,12 +71,12 @@ export function Drawer({ open, onClose, title, subtitle, children, width = 'max-
 
 const toastIcon = { success: <CheckCircle2 size={18} className="text-brand" />, error: <XCircle size={18} className="text-down" />, info: <Info size={18} className="text-cyan" />, warning: <AlertTriangle size={18} className="text-warn" /> }
 export function ToastHost() {
-  const { toasts, dismissToast } = useApp()
+  const { toasts, dismissToast } = useMessages()
   return (
-    <div className="pointer-events-none fixed right-4 top-[68px] z-[200] sm:bottom-4 sm:top-auto flex w-[min(92vw,360px)] flex-col gap-2" aria-live="polite">
+    <div className="pointer-events-none fixed right-4 top-[68px] z-[200] flex sm:bottom-4 sm:left-4 sm:right-auto sm:top-auto w-[min(92vw,360px)] flex-col gap-2" aria-live="polite">
       <AnimatePresence>
         {toasts.map(t => (
-          <motion.div key={t.id} layout initial={{ opacity: 0, x: 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 16 }}
+          <motion.div key={t.id} layout initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}
             className="glass edge pointer-events-auto relative flex items-start gap-3 rounded-lg border p-3.5">
             <div className="mt-0.5">{toastIcon[t.kind]}</div>
             <div className="min-w-0 flex-1"><div className="text-[13px] font-semibold">{t.title}</div>{t.body && <div className="mt-0.5 text-xs text-mute">{t.body}</div>}</div>

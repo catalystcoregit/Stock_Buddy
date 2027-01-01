@@ -91,6 +91,20 @@ class SaveRules(BaseModel):
     confirm: bool = False
 
 
+class ConfirmItem(BaseModel):
+    """One strategy of a batch. Without `rules`, the saved ones are confirmed as they are."""
+    model_config = ConfigDict(str_strip_whitespace=True)
+    id: str = Field(min_length=1, max_length=64)
+    name: Annotated[Optional[str], Clean] = Field(default=None, min_length=1, max_length=160)
+    description: Annotated[Optional[str], Clean] = Field(default=None, max_length=2000)
+    category: Optional[Category] = None
+    rules: Optional[list[Rule]] = Field(default=None, max_length=60)
+
+
+class ConfirmBatch(BaseModel):
+    strategies: list[ConfirmItem] = Field(min_length=1, max_length=30)
+
+
 class StrategyPatch(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     name: Annotated[Optional[str], Clean] = Field(default=None, min_length=1, max_length=160)

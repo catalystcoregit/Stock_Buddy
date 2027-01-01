@@ -10,6 +10,9 @@ import database
 import main
 from config import load_settings
 from conftest import DEMO, random_walk
+from models import Rule
+from services.groq_extractor import Strategy
+from services.rules import normalize_all
 from services.yahoo_client import YahooFinanceClient
 from test_services import groq, llm
 
@@ -337,3 +340,83 @@ def test_hosted_site_without_supabase_refuses_instead_of_sharing_local_data(clie
     monkeypatch.setenv("VERCEL", "1")
     res = client.get("/api/strategies")
     assert res.status_code == 503 and res.json()["error"]["code"] == "NOT_CONFIGURED"
+
+
+def five_strategies(client, monkeypatch):
+    def rules(i):
+        rule = lambda **k: Rule(original_text=f"rule {k}", confidence=0.9, **k)  # noqa: E731
+        out = [rule(rule_type="entry", metric="rsi", period=14, operator="<", value=60 + i), rule(rule_type="target", metric="target_pct", value=5 + i), rule(rule_type="stop_loss", metric="stop_loss_pct", value=3)]
+        if i == 1:
+            out.append(rule(rule_type="filter", metric="unsupported", ambiguous=True, ambiguity_note="Not testable."))
+        return normalize_all(out)
+    monkeypatch.setattr(main, "extract_strategies", lambda pages, s: ([Strategy(f"S{i}", rules(i)) for i in range(5)], []))
+    sid = upload(client).json()["strategy"]["id"]
+    return client.post(f"/api/strategies/{sid}/extract").json()["strategies"]
+
+
+def test_confirm_batch_confirms_every_strategy_and_every_rule(client, monkeypatch):
+    found = five_strategies(client, monkeypatch)
+    assert len(found) == 5
+    accept = [{"id": s["id"], "name": s["name"] + " ok", "category": "Momentum", "rules": [{**r, "user_acknowledged": True} for r in s["rules"]]} for s in found]
+    res = client.post("/api/strategies/confirm-batch", json={"strategies": accept}).json()
+    assert [s["name"] for s in res["confirmed"]] == [f"S{i} ok" for i in range(5)] and res["failed"] == []
+    rows = client.get("/api/strategies").json()["strategies"]
+    assert {(r["status"], r["category"]) for r in rows} == {("confirmed", "Momentum")}
+    for s in found:
+        saved = client.get(f"/api/strategies/{s['id']}").json()["strategy"]["extracted_rules"]
+        assert saved and all(r["confirmed"] for r in saved) and len(saved) == len(s["rules"])
+    assert len(client.get("/api/strategies/confirmed").json()["strategies"]) == 5
+    out = client.post("/api/backtests", json=body(found[1]["id"])).json()  # the untestable rule is kept and reported, never silently used
+    assert len(out["skippedRules"]) == 1 and any("left out" in w for w in out["warnings"])
+
+
+def test_confirm_batch_reports_what_is_still_open_and_keeps_the_rest(client, monkeypatch):
+    found = five_strategies(client, monkeypatch)
+    items = [{"id": s["id"]} for s in found] + [{"id": "someone-elses"}]  # saved rules, nothing acknowledged
+    res = client.post("/api/strategies/confirm-batch", json={"strategies": items}).json()
+    assert len(res["confirmed"]) == 4 and [f["id"] for f in res["failed"]] == [found[1]["id"], "someone-elses"] and "cannot be tested" in res["failed"][0]["error"]
+    assert client.get(f"/api/strategies/{found[1]['id']}").json()["strategy"]["status"] == "needs_review"
+    assert client.post("/api/strategies/confirm-batch", json={"strategies": []}).status_code in (400, 422)
+
+
+def test_a_strategy_with_only_untestable_entries_cannot_be_confirmed(client):
+    sid = upload(client).json()["strategy"]["id"]
+    rules = [{"rule_type": "entry", "metric": "unsupported", "original_text": "buy on a good feeling", "ambiguous": True, "user_acknowledged": True}]
+    res = client.put(f"/api/strategies/{sid}/rules", json={"rules": rules, "confirm": True})
+    assert res.status_code == 422 and "entry rules can be tested" in res.json()["error"]["message"]
+
+
+def test_confirm_batch_writes_every_strategy_to_supabase(tmp_path, monkeypatch):
+    """Same call against a small stand-in for Supabase's REST API: each strategy and each rule must end up confirmed, as the signed-in user."""
+    ids = [f"00000000-0000-4000-8000-00000000000{i}" for i in range(5)]
+    strategies = {x: {"id": x, "user_id": "u1", "name": "S", "status": "needs_review", "extraction_error": None} for x in ids}
+    rules = {f"r{i}": {"id": f"r{i}", "strategy_id": x, "position": 0, "confirmed": False, "rule_type": "entry", "metric": "rsi", "period": 14, "operator": "<", "value": 30,
+                       "original_text": "RSI below 30", "source_page": 1, "confidence": 0.9, "ambiguous": False, "user_acknowledged": False} for i, x in enumerate(ids)}
+
+    def rest(req):
+        assert req.headers["authorization"] == "Bearer user-token"
+        table, q = req.url.path.rsplit("/", 1)[-1], dict(req.url.params)
+        if table == "user":
+            return httpx.Response(200, json={"id": "u1"})
+        if table == "strategies":
+            row = strategies.get(q["id"][3:])
+            if req.method == "PATCH" and row:
+                row.update(json.loads(req.content))
+            return httpx.Response(200, json=[{**row, "extracted_rules": [r for r in list(rules.values()) if r["strategy_id"] == row["id"]]}] if row else [])
+        if req.method == "GET":
+            return httpx.Response(200, json=[{"id": r["id"]} for r in list(rules.values()) if r["strategy_id"] == q["strategy_id"][3:]])
+        if req.method == "DELETE":
+            for rid in q["id"][4:-1].split(","):
+                del rules[rid]
+            return httpx.Response(200, json=[])
+        new = [{**r, "id": f"n-{r['strategy_id']}-{r['position']}"} for r in json.loads(req.content)]
+        rules.update({r["id"]: r for r in new})
+        return httpx.Response(201, json=new)
+    live = load_settings({"SUPABASE_URL": "https://x.supabase.co", "NEXT_PUBLIC_SUPABASE_ANON_KEY": "anon", "QUANTORA_DATA_DIR": str(tmp_path)})
+    monkeypatch.setattr(main, "get_settings", lambda: live)
+    monkeypatch.setattr(database, "_http", httpx.Client(transport=httpx.MockTransport(rest)))
+    monkeypatch.setattr(database, "_users", {})
+    res = TestClient(main.app).post("/api/strategies/confirm-batch", json={"strategies": [{"id": s} for s in strategies]}, headers={"Authorization": "Bearer user-token"})
+    assert res.status_code == 200 and len(res.json()["confirmed"]) == 5 and res.json()["failed"] == []
+    assert {s["status"] for s in strategies.values()} == {"confirmed"}
+    assert len(rules) == 5 and all(r["confirmed"] and r["user_id"] == "u1" for r in rules.values())

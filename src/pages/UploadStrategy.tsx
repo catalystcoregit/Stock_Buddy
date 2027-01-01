@@ -1,10 +1,10 @@
-import { useRef, useState } from 'react'
+import { memo, useCallback, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { AlertTriangle, ArrowRight, Check, CheckCircle2, Edit3, FileText, Loader2, Plus, RefreshCw, ScanText, Trash2, UploadCloud, X } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { api, ApiError, type ExtractedStrategy, type FileValidation, type ServerRule } from '../lib/api'
-import { blankRule, compareMetrics, defaultPeriod, metricLabel, opText, parameterMetrics, ruleAccent, ruleCondition, ruleFormula, ruleOption, ruleTitle, ruleTypeName, ruleValue, typeLabel } from '../lib/rules'
+import { blankRule, compareMetrics, defaultPeriod, metricLabel, needsReview, opText, parameterMetrics, ruleAccent, ruleCondition, ruleFormula, ruleOption, ruleTitle, ruleTypeName, ruleValue, typeLabel } from '../lib/rules'
 import { Badge, Card, CardHeader, EmptyState, Field, PageHeader, ProgressBar, Select } from '../components/ui/primitives'
 import { Hero } from '../components/Hero'
 import { ConfirmDialog, Modal } from '../components/ui/overlays'
@@ -39,15 +39,16 @@ function Stepper({ current }: { current: number }) {
 
 const strip = { cyan: 'bg-cyan', brand: 'bg-filter', down: 'bg-down', up: 'bg-up', warn: 'bg-warn' } as const
 const ruleInk = { cyan: 'text-cyan', brand: 'text-filter', down: 'text-down', up: 'text-up', warn: 'text-warn' } as const
-export function RuleCard({ rule, onEdit, onDelete, onAck, index = 0, readOnly }: { rule: ServerRule; onEdit?: () => void; onDelete?: () => void; onAck?: (b: boolean) => void; index?: number; readOnly?: boolean }) {
-  const needsAck = rule.ambiguous && !rule.user_acknowledged
+/** Memoised: pass stable callbacks, so editing one rule or typing a name leaves the other cards alone. */
+export const RuleCard = memo(function RuleCard({ rule, onEdit, onDelete, onAck, index = 0, readOnly }: { rule: ServerRule; onEdit?: (i: number) => void; onDelete?: (i: number) => void; onAck?: (i: number, b: boolean) => void; index?: number; readOnly?: boolean }) {
+  const needsAck = needsReview(rule), untestable = rule.metric === 'unsupported'
   const accent = ruleAccent(rule)
   return (
-    <motion.div layout="position" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ delay: Math.min(index, 8) * 0.04 }} className={cn('surface lift flex flex-col overflow-hidden py-4 pl-5 pr-4', needsAck && 'border-warn/40')}>
+    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ delay: Math.min(index, 8) * 0.04 }} className={cn('surface lift flex flex-col overflow-hidden py-4 pl-5 pr-4', needsAck && 'border-warn/40')}>
       <span aria-hidden className={cn('absolute inset-y-0 left-0 w-[3px]', strip[accent])} />
       <div className="flex items-center justify-between gap-3">
         <div className="eyebrow flex items-center gap-2"><span className="num">{String(index + 1).padStart(2, '0')}</span><span className={ruleInk[accent]}>{ruleTypeName(rule)}</span></div>
-        <Badge tone={rule.metric === 'unsupported' ? 'down' : needsAck ? 'warn' : 'neutral'} dot>{rule.metric === 'unsupported' ? 'Unsupported' : needsAck ? 'Needs review' : 'Valid'}</Badge>
+        <Badge tone={untestable && needsAck ? 'down' : needsAck ? 'warn' : 'neutral'} dot>{untestable ? (needsAck ? 'Unsupported' : 'Left out') : needsAck ? 'Needs review' : 'Valid'}</Badge>
       </div>
       <h4 className="mt-3 text-sm font-semibold">{ruleTitle(rule)}</h4>
       <code className="well mt-2.5 block break-words px-3 py-2.5 text-xs font-medium leading-relaxed text-ink">{ruleFormula(rule)}</code>
@@ -57,21 +58,21 @@ export function RuleCard({ rule, onEdit, onDelete, onAck, index = 0, readOnly }:
       </dl>
       <p className="mt-3 border-t border-hair pt-3 text-xs leading-relaxed text-mute">“{rule.original_text}”</p>
       <div className="mt-2 flex flex-wrap justify-between gap-2 text-[11px] text-mute"><span>Extraction confidence <span className="num text-ink">{Math.round(rule.confidence * 100)}%</span></span>{rule.source_page ? <span className="num">p. {rule.source_page}</span> : null}</div>
-      {rule.ambiguous && (
+      {(rule.ambiguous || untestable) && (
         <div className="mt-3 rounded-md border border-warn/25 bg-warn/[0.07] p-2.5 text-xs leading-relaxed text-warn">
           <div className="flex items-start gap-1.5"><AlertTriangle size={13} className="mt-0.5 shrink-0" />{rule.ambiguity_note || 'This rule is ambiguous.'}</div>
-          {!readOnly && rule.metric !== 'unsupported' && <label className="mt-2 tap flex cursor-pointer items-center gap-2 font-semibold text-ink"><input type="checkbox" checked={!!rule.user_acknowledged} onChange={e => onAck?.(e.target.checked)} />I reviewed this rule and it is correct</label>}
+          {!readOnly && <label className="mt-2 tap flex cursor-pointer items-center gap-2 font-semibold text-ink"><input type="checkbox" checked={!!rule.user_acknowledged} onChange={e => onAck?.(index, e.target.checked)} />{untestable ? 'Keep this rule, but leave it out of backtests' : 'I reviewed this rule and it is correct'}</label>}
         </div>
       )}
       {!readOnly && (
         <div className="mt-auto flex gap-2 pt-3">
-          <button className="btn-ghost !px-3 !py-1.5 !text-xs" onClick={onEdit}><Edit3 size={13} />Edit</button>
-          <button className="btn-ghost !px-3 !py-1.5 !text-xs hover:!border-down/50 hover:!text-down" onClick={onDelete}><Trash2 size={13} />Delete</button>
+          <button className="btn-ghost !px-3 !py-1.5 !text-xs" onClick={() => onEdit?.(index)}><Edit3 size={13} />Edit</button>
+          <button className="btn-ghost !px-3 !py-1.5 !text-xs hover:!border-down/50 hover:!text-down" onClick={() => onDelete?.(index)}><Trash2 size={13} />Delete</button>
         </div>
       )}
     </motion.div>
   )
-}
+})
 
 const METRIC_OPTS = Object.keys(metricLabel).map(k => ({ value: k, label: metricLabel[k] }))
 const withOption = (r: ServerRule, key: string, value: string | null): ServerRule => {
@@ -93,7 +94,7 @@ export function RuleEditor({ rule, onClose, onSave }: { rule: ServerRule | null;
   const crosses = r && ruleOption(r, 'cross')
   return (
     <Modal open={!!rule && !!r} onClose={onClose} title="Edit rule"
-      footer={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={!complete} onClick={() => r && onSave({ ...r, ambiguous: r.metric === 'unsupported', ambiguity_note: null, confidence: 1, user_acknowledged: true })}>Save rule</button></>}>
+      footer={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={!complete} onClick={() => r && onSave({ ...r, ambiguous: r.metric === 'unsupported', ambiguity_note: null, confidence: 1, user_acknowledged: r.metric !== 'unsupported' })}>Save rule</button></>}>
       {r && (
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -143,6 +144,7 @@ export default function UploadStrategy() {
   const [editing, setEditing] = useState<number | null>(null); const [adding, setAdding] = useState<ServerRule | null>(null)
   const [deleting, setDeleting] = useState<number | null>(null)
   const [saving, setSaving] = useState(false)
+  const [checking, setChecking] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
   const pick = async (f?: File) => {
@@ -170,7 +172,7 @@ export default function UploadStrategy() {
       const several = r.strategies && r.strategies.length > 1 ? r.strategies : []
       setFound(several); if (several.length) { setSid(several[0].id); setName(several[0].name) }
       setRules(r.rules); setInfo({ model: r.model, warnings: r.warnings }); setPhase('review'); refreshLive()
-      toast({ kind: 'success', title: several.length ? `${several.length} strategies found` : `${r.rules.length} rule(s) extracted`, body: several.length ? 'Each is saved separately. Review and confirm them one by one.' : 'Review them carefully before confirming.' }, true)
+      toast({ kind: 'success', title: several.length ? `${several.length} strategies found` : `${r.rules.length} rule(s) extracted`, body: several.length ? 'Each is saved separately. Confirm them all at once, or one by one.' : 'Review them carefully before confirming.' }, true)
     } catch (e) { fail(e); setPhase('ready') }
   }
   /** Keeps the edits of the strategy on screen and shows another one from the same document. */
@@ -192,10 +194,31 @@ export default function UploadStrategy() {
       if (confirm) { setPhase('saved'); setLiveStrategyId(sid); toast({ kind: 'success', title: 'Strategy confirmed', body: `${name.trim()} is now in My Strategies and ready to backtest.` }, true) } else toast({ kind: 'success', title: 'Draft saved' })
     } catch (e) { fail(e) } finally { setSaving(false) }
   }
-  const upd = (i: number, p: Partial<ServerRule>) => setRules(x => x.map((r, k) => (k === i ? { ...r, ...p } : r)))
+  /** Every strategy of this document that is not confirmed yet, with the edits on screen. */
+  const remaining = found.filter(s => !s.confirmed).map(s => (s.id === sid ? { ...s, name: name.trim() || s.name, rules } : s))
+  const flagged = remaining.flatMap(s => s.rules.filter(needsReview).map(rule => ({ strategy: s, rule })))
+  const confirmAll = async () => {
+    setChecking(false); setSaving(true); setError(null)
+    try {
+      // Rules that needed a decision were listed in the dialog, and pressing its button accepted them.
+      const r = await api.confirmBatch(remaining.map(s => ({ id: s.id, name: s.name, description: desc, category: cat, rules: s.rules.map(x => (needsReview(x) ? { ...x, user_acknowledged: true } : x)) })))
+      const saved = new Map(r.confirmed.map(s => [s.id, s]))
+      const after = found.map(s => { const c = saved.get(s.id); return c ? { ...s, name: c.name, rules: c.rules, confirmed: true } : s.id === sid ? { ...s, name, rules } : s })
+      await refreshLive()
+      setFound(after)
+      const next = after.find(s => s.id === r.failed[0]?.id) ?? after.find(s => s.id === sid) ?? after[0]
+      setSid(next.id); setName(next.name); setRules(next.rules); setPhase(next.confirmed ? 'saved' : 'review')
+      if (r.confirmed[0]) setLiveStrategyId((saved.get(sid ?? '') ?? r.confirmed[0]).id)
+      if (r.failed.length) setError(`${r.confirmed.length} of ${remaining.length} confirmed. Still open: ${r.failed.map(f => `${f.name ?? 'Strategy'} (${f.error})`).join(' ')}`)
+      else toast({ kind: 'success', title: `${r.confirmed.length} strategies confirmed`, body: 'They are all in My Strategies and ready to backtest.' }, true)
+    } catch (e) { fail(e) } finally { setSaving(false) }
+  }
+  const askAll = () => (flagged.length ? setChecking(true) : confirmAll())
+  const ack = useCallback((i: number, b: boolean) => setRules(x => x.map((r, k) => (k === i ? { ...r, user_acknowledged: b } : r))), [])
   const stepIdx = phase === 'idle' || phase === 'ready' || phase === 'uploading' ? 0 : phase === 'extracting' ? 1 : phase === 'review' ? 2 : 3
-  const unreviewed = rules.filter(r => r.metric === 'unsupported' || (r.ambiguous && !r.user_acknowledged)).length
+  const unreviewed = rules.filter(needsReview).length
 
+  const confirmAllButton = <button className="btn-primary w-full sm:w-auto" disabled={saving} onClick={askAll}>{saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}Confirm & Save All ({remaining.length} Strategies)</button>
   const pending = { status: 'pending' as const }
   const checks: { label: string; value: string; status: 'pass' | 'warn' | 'fail' | 'pending' }[] = !file ? [] : [
     ...(validation?.checks ?? ['File format', 'File size', 'Page count', 'Selectable text', 'Status'].map(label => ({ label, value: error ? 'Not checked' : 'Checking…', ...pending }))),
@@ -275,7 +298,10 @@ export default function UploadStrategy() {
             {(phase === 'review' || phase === 'saved') && (<>
               {found.length > 1 && (
                 <div className="mb-4">
-                  <p className="mb-2.5 text-xs text-mute">This document holds <span className="num text-ink">{found.length}</span> strategies. Each one is saved and tested separately.</p>
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-xs text-mute">This document holds <span className="num text-ink">{found.length}</span> strategies. <span className="num text-ink">{found.length - remaining.length}</span> confirmed.</p>
+                    {remaining.length > 1 && confirmAllButton}
+                  </div>
                   <div className="flex flex-wrap gap-2" role="group" aria-label="Strategies in this document">{found.map(s => (
                     <button key={s.id} disabled={saving} aria-pressed={s.id === sid} onClick={() => open(s)} className={cn('flex items-center gap-1.5 rounded-md border px-3 py-2 text-left text-xs font-medium transition', s.id === sid ? 'border-brand/50 bg-brand/10 text-ink' : 'border-hair bg-well text-mute hover:border-brand/30 hover:text-ink')}>{s.confirmed && <Check size={13} className="text-brand" />}{s.id === sid ? name : s.name}</button>
                   ))}</div>
@@ -283,18 +309,19 @@ export default function UploadStrategy() {
               )}
               {info?.warnings.map(w => <div key={w} className="mb-3 rounded-md border border-warn/25 bg-warn/[0.07] p-3 text-xs leading-relaxed text-warn">{w}</div>)}
               <div key={sid} className="grid gap-3 sm:grid-cols-2">
-                <AnimatePresence>{rules.map((r, i) => <RuleCard key={r.id ?? `n${i}-${r.original_text.slice(0, 12)}`} rule={r} index={i} readOnly={phase === 'saved'} onEdit={() => setEditing(i)} onDelete={() => setDeleting(i)} onAck={b => upd(i, { user_acknowledged: b })} />)}</AnimatePresence>
+                <AnimatePresence>{rules.map((r, i) => <RuleCard key={r.id ?? `n${i}-${r.original_text.slice(0, 12)}`} rule={r} index={i} readOnly={phase === 'saved'} onEdit={setEditing} onDelete={setDeleting} onAck={ack} />)}</AnimatePresence>
                 {rules.length === 0 && <div className="sm:col-span-2"><EmptyState title="No rules found" body="The AI found no trading rules in this PDF. Add rules manually or upload a different document." /></div>}
               </div>
               {phase === 'review' && (
                 <div className="mt-5 flex flex-wrap items-center justify-end gap-3 border-t border-hair pt-4">
                   {unreviewed > 0 && <span className="mr-auto w-full text-xs text-warn sm:w-auto">{unreviewed} rule(s) still need your review</span>}
                   <button className="btn-ghost flex-1 sm:flex-none" disabled={saving} onClick={() => save(false)}>Save draft</button>
-                  <button className="btn-primary flex-1 sm:flex-none" disabled={saving || rules.length === 0 || unreviewed > 0} onClick={() => save(true)}>{saving ? <Loader2 size={15} className="animate-spin" /> : null}Confirm rules<ArrowRight size={15} /></button>
+                  <button className={cn(remaining.length > 1 ? 'btn-ghost' : 'btn-primary', 'flex-1 sm:flex-none')} disabled={saving || rules.length === 0 || unreviewed > 0} onClick={() => save(true)}>{found.length > 1 ? 'Confirm this strategy' : <>{saving ? <Loader2 size={15} className="animate-spin" /> : null}Confirm rules<ArrowRight size={15} /></>}</button>
+                  {remaining.length > 1 && confirmAllButton}
                 </div>
               )}
               {phase === 'saved' && (
-                <div className="mt-5 flex flex-wrap items-center gap-3 rounded-lg border border-brand/30 bg-brand/[0.07] p-4"><CheckCircle2 size={20} className="text-brand" /><div className="min-w-[200px] flex-1 text-[13px]"><b>Rules confirmed and saved.</b> This strategy is ready for backtesting.</div><Link to="/backtest" className="btn-primary">Backtest it<ArrowRight size={15} /></Link>{nextOpen ? <button className="btn-ghost" onClick={() => open(nextOpen)}>Review next strategy</button> : <button className="btn-ghost" onClick={reset}>Upload another</button>}</div>
+                <div className="mt-5 flex flex-wrap items-center gap-3 rounded-lg border border-brand/30 bg-brand/[0.07] p-4"><CheckCircle2 size={20} className="text-brand" /><div className="min-w-[200px] flex-1 text-[13px]">{found.length > 1 && !remaining.length ? <><b>All {found.length} strategies confirmed and saved.</b> They are ready for backtesting.</> : <><b>Rules confirmed and saved.</b> This strategy is ready for backtesting.</>}</div><Link to="/backtest" className="btn-primary">Backtest it<ArrowRight size={15} /></Link>{nextOpen ? <button className="btn-ghost" disabled={saving} onClick={() => open(nextOpen)}>Review next strategy</button> : <button className="btn-ghost" onClick={reset}>Upload another</button>}</div>
               )}
             </>)}
           </Card>
@@ -302,6 +329,18 @@ export default function UploadStrategy() {
       </div>
 
       <RuleEditor rule={editing !== null ? rules[editing] : adding} onClose={() => { setEditing(null); setAdding(null) }} onSave={r => { if (editing !== null) setRules(x => x.map((y, k) => (k === editing ? r : y))); else setRules(x => [...x, r]); setEditing(null); setAdding(null) }} />
+      <Modal open={checking} onClose={() => setChecking(false)} width="max-w-2xl" title={`Check ${flagged.length} rule${flagged.length === 1 ? '' : 's'} before confirming`}
+        footer={<><button className="btn-ghost" onClick={() => setChecking(false)}>Go back and edit</button><button className="btn-primary" onClick={confirmAll}><Check size={15} />Accept and confirm all {remaining.length}</button></>}>
+        <p className="mb-4 text-[13px] leading-relaxed text-mute">Every other rule was read without doubts. Rules the app cannot test stay with their strategy but are left out of backtests, so its results will not follow the document exactly.</p>
+        <ul className="space-y-3">{flagged.map(({ strategy, rule }, i) => (
+          <li key={i} className="well p-3.5 text-xs leading-relaxed">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><span className="text-[13px] font-semibold">{strategy.name}</span><Badge tone="warn">{rule.metric === 'unsupported' ? 'Will be left out' : 'Will be used as read'}</Badge></div>
+            <p>“{rule.original_text}”</p>
+            {rule.metric !== 'unsupported' && <code className="mt-2 block text-ink">{ruleFormula(rule)}</code>}
+            {rule.ambiguity_note && <p className="mt-2 text-mute">{rule.ambiguity_note}</p>}
+          </li>
+        ))}</ul>
+      </Modal>
       <ConfirmDialog open={deleting !== null} onClose={() => setDeleting(null)} danger title="Delete this rule?" body={deleting !== null ? `“${ruleTitle(rules[deleting] ?? { metric: '', period: null, value_unit: null })}” will be removed from this strategy.` : ''} confirmLabel="Delete rule" onConfirm={() => setRules(x => x.filter((_, k) => k !== deleting))} />
     </div>
   )

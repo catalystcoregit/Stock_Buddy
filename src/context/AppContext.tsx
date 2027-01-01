@@ -56,14 +56,14 @@ interface Ctx {
   setCollapsed: (b: boolean) => void
   mobileNav: boolean
   setMobileNav: (b: boolean) => void
-  toasts: Toast[]
   /** `notify` also keeps the message in the notification list. */
   toast: (t: Omit<Toast, 'id'>, notify?: boolean) => void
-  dismissToast: (id: number) => void
-  notifications: Notice[]
-  markAllRead: () => void
   reduceMotion: boolean
 }
+/** Messages have their own context, so showing or hiding a toast never re-renders the pages. */
+interface Messages { toasts: Toast[]; dismissToast: (id: number) => void; notifications: Notice[]; markAllRead: () => void }
+const MessagesCtx = createContext<Messages>(null as unknown as Messages)
+export const useMessages = () => useContext(MessagesCtx)
 const AppCtx = createContext<Ctx>(null as unknown as Ctx)
 export const useApp = () => useContext(AppCtx)
 
@@ -123,10 +123,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     toggleWatch: s => setWatch(w => (w.includes(s) ? w.filter(x => x !== s) : [...w, s])),
     settings, updateSettings: p => setSettings(s => ({ ...s, ...p })),
     collapsed, setCollapsed, mobileNav, setMobileNav,
-    toasts, toast, dismissToast: id => setToasts(x => x.filter(i => i.id !== id)),
-    notifications, markAllRead: () => setNotifs(n => n.map(x => ({ ...x, unread: false }))),
+    toast,
     reduceMotion: osReduce || !settings.animations,
-  }), [liveStrategies, liveLoading, liveError, refreshLive, selected, liveStrategyId, strategies, selectedStock, selectedStrategy, recent, watchlist, settings, collapsed, mobileNav, toasts, toast, notifications, osReduce])
+  }), [liveStrategies, liveLoading, liveError, refreshLive, selected, liveStrategyId, strategies, selectedStock, selectedStrategy, recent, watchlist, settings, collapsed, mobileNav, toast, osReduce])
+  const messages = useMemo<Messages>(() => ({
+    toasts, dismissToast: id => setToasts(x => x.filter(i => i.id !== id)),
+    notifications, markAllRead: () => setNotifs(n => n.map(x => ({ ...x, unread: false }))),
+  }), [toasts, notifications])
 
-  return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>
+  return <AppCtx.Provider value={value}><MessagesCtx.Provider value={messages}>{children}</MessagesCtx.Provider></AppCtx.Provider>
 }
