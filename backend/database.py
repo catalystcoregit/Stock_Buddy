@@ -26,8 +26,7 @@ STRATEGY_COLUMNS = ("id", "user_id", "name", "description", "category", "pdf_pat
                     "status", "extraction_error", "extraction_model", "created_at", "updated_at")
 RULE_COLUMNS = ("rule_type", "metric", "period", "operator", "value", "value_unit", "compare_metric", "compare_period", "original_text",
                 "source_page", "confidence", "ambiguous", "ambiguity_note", "user_acknowledged")
-PDF_COLUMNS = ("id", "user_id", "title", "category", "description", "filename", "pdf_path", "pdf_size_bytes", "page_count", "page_texts", "compiled", "created_at", "updated_at")
-PDF_LIST = [c for c in PDF_COLUMNS if c != "page_texts"]  # the full text is only read when a PDF is compiled
+PDF_COLUMNS = ("id", "user_id", "title", "category", "description", "filename", "storage_path", "pdf_size_bytes", "page_count", "compiled", "created_at", "updated_at")
 BUCKET = "strategy-pdfs"
 
 
@@ -95,7 +94,7 @@ class SqliteRepository:
                         create index if not exists rules_strategy on extracted_rules(strategy_id, position);
                         create table if not exists saved_pdfs (
                           id text primary key, user_id text not null, title text not null, category text not null, description text not null default '', filename text not null,
-                          pdf_path text, pdf_size_bytes integer, page_count integer, page_texts text not null default '[]', compiled text, created_at text not null, updated_at text not null);
+                          storage_path text, pdf_size_bytes integer, page_count integer, compiled text, created_at text not null, updated_at text not null);
                     """)
                     table = """create table if not exists backtests (
                           id text primary key, strategy_id text references strategies(id) on delete cascade, symbol text not null, exchange text not null,
@@ -183,11 +182,11 @@ class SqliteRepository:
     @staticmethod
     def _pdf(r: sqlite3.Row) -> Row:
         row = dict(r)
-        return {**row, **{k: json.loads(row[k]) if row[k] else None for k in ("page_texts", "compiled") if k in row}}
+        return {**row, "compiled": json.loads(row["compiled"]) if row["compiled"] else None}
 
     def list_pdfs(self) -> list[Row]:
         with self._db() as db:
-            return [self._pdf(r) for r in db.execute(f"select {','.join(PDF_LIST)} from saved_pdfs order by created_at desc").fetchall()]
+            return [self._pdf(r) for r in db.execute("select * from saved_pdfs order by created_at desc").fetchall()]
 
     def get_pdf(self, pid: str) -> Optional[Row]:
         with self._db() as db:
@@ -196,7 +195,7 @@ class SqliteRepository:
 
     @staticmethod
     def _pdf_values(row: Row) -> Row:
-        return {k: json.dumps(v) if k in ("page_texts", "compiled") and v is not None else v for k, v in row.items() if k in PDF_COLUMNS}
+        return {k: json.dumps(v) if k == "compiled" and v is not None else v for k, v in row.items() if k in PDF_COLUMNS}
 
     def create_pdf(self, row: Row) -> Row:
         full = self._pdf_values({"id": str(uuid.uuid4()), "user_id": self.user_id, "created_at": now(), "updated_at": now(), **row})
@@ -348,7 +347,7 @@ class SupabaseRepository:
         return rows[0]["id"]
 
     def list_pdfs(self) -> list[Row]:
-        return self._rest("GET", "saved_pdfs", {"select": ",".join(PDF_LIST), "order": "created_at.desc"})
+        return self._rest("GET", "saved_pdfs", {"select": "*", "order": "created_at.desc"})
 
     def get_pdf(self, pid: str) -> Optional[Row]:
         return next(iter(self._rest("GET", "saved_pdfs", {"select": "*", "id": f"eq.{pid}"})), None)

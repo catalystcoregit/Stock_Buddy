@@ -31,7 +31,7 @@ export function Privacy() {
       <Part title="Services that process data"><ul>
         <li><b>Supabase</b> stores accounts, documents, rules and results, in its Mumbai region.</li>
         <li><b>Vercel</b> hosts the site and its server, and keeps short-lived technical logs.</li>
-        <li><b>Groq</b> receives the text of a document when you extract its rules, and when you first choose a saved PDF on the Backtesting page. Do not upload documents that you are not allowed to share with such a service.</li>
+        <li><b>Groq</b> receives the text of a document when you extract its rules, and when you run the first backtest on a saved PDF. Do not upload documents that you are not allowed to share with such a service.</li>
         <li><b>Yahoo Finance</b> receives the stock symbols and dates you look up, sent from our server without your name or email.</li>
         <li><b>Google Fonts</b> delivers the typefaces, so Google sees your IP address when the page loads.</li>
       </ul></Part>
@@ -75,8 +75,8 @@ export function PublicLegal({ page }: { page: 'privacy' | 'terms' }) {
 export function Help() {
   return (
     <Page title="Getting started" sub="From a written strategy to a tested one in four steps.">
-      <Part title="1. Upload a strategy"><p>Open <Link to="/upload" className="text-brand underline underline-offset-2">Upload Strategy</Link> and choose a PDF, DOCX or TXT file of up to 10 MB and 200 pages. The text must be selectable: scans and photos cannot be read. The file is saved to <b>Saved PDFs</b> at once, and <b>Run Backtest Now</b> takes you straight to step 3.</p></Part>
-      <Part title="2. Check the rules (optional)"><p>Select <b>Extract & Edit Rules</b> to see how the document was read. Compare each card with the quote from your document. Edit what is wrong, delete what does not belong, and acknowledge the cards marked <b>Needs review</b>. Then select <b>Confirm rules</b>. The result is saved under <b>Extracted Strategies</b> in My Strategies.</p></Part>
+      <Part title="1. Upload a strategy"><p>Open <Link to="/upload" className="text-brand underline underline-offset-2">Upload Strategy</Link> and choose a PDF, DOCX or TXT file of up to 10 MB and 200 pages. The text must be selectable: scans and photos cannot be read. The file is saved to <b>Saved PDFs</b> at once, and <b>Run Backtest on this PDF</b> takes you straight to step 3.</p></Part>
+      <Part title="2. Check the rules (optional)"><p>Select <b>Extract Rules (Optional)</b> to see how the document was read. Compare each card with the quote from your document. Edit what is wrong, delete what does not belong, and acknowledge the cards marked <b>Needs review</b>. Then select <b>Confirm rules</b>. The result is saved under <b>Extracted Strategies</b> in My Strategies.</p></Part>
       <Part title="3. Run a backtest"><p>In <Link to="/backtest" className="text-brand underline underline-offset-2">Backtesting</Link>, pick an NSE or BSE stock, a saved PDF or a confirmed strategy, and a period. The first backtest of a PDF reads its rules with AI, which takes a few seconds longer. Nobody has reviewed those rules, so compare the <b>Rules used</b> list in the result with your document. Values marked <b>FROM PDF</b> come from your document and are locked. To change one, edit the strategy's rules.</p></Part>
       <Part title="4. Read the result"><p>Look at net P&L and drawdown together with the number of trades. Fewer than 30 trades is too few to rely on a win rate. Read the warnings above the charts: they list any rule that could not be tested.</p></Part>
       <Part title="Writing documents that extract well"><ul>

@@ -454,7 +454,7 @@ def test_a_pdf_is_saved_listed_renamed_and_deleted_without_any_extraction(client
     calls = count_reads(monkeypatch)
     saved = save_pdf(client)
     assert (saved["filename"], saved["title"], saved["page_count"], saved["strategies"]) == ("my_demo.pdf", "my demo", 1, None) and saved["id"] and saved["created_at"]
-    assert saved["validation"]["ok"] and "page_texts" not in saved
+    assert saved["validation"]["ok"] and saved["storage_path"].endswith(f"{saved['id']}/my_demo.pdf")
     [stored] = [p for p in (settings.data_dir / "files").rglob("*.pdf")]
     assert stored.read_bytes() == PDF
     assert [p["id"] for p in client.get("/api/pdfs").json()["pdfs"]] == [saved["id"]]
@@ -551,6 +551,8 @@ def test_saved_pdfs_on_supabase_act_as_the_user(supa, monkeypatch):
     assert list(fake.files) == [f"u1/{pid}/my_demo.pdf"] and fake.tables["saved_pdfs"][0]["user_id"] == "u1"
     for _ in range(2):
         assert client.post("/api/backtest/run", json=pdf_body(pid)).json()["jobId"]
+    reads = [p for m, p, _ in fake.log if m == "GET" and p.startswith("/storage")]
+    assert len(reads) == 1 and reads[0].endswith(f"u1/{pid}/my_demo.pdf")  # the file itself is read, on the first run only
     assert len(calls) == 1 and all(j["pdf_id"] == pid and "strategy_id" not in j for j in fake.tables["backtest_jobs"])
     assert {(m, p) for m, p, service in fake.log if service} <= {("POST", "/rest/v1/stocks")}
     client.delete(f"/api/pdfs/{pid}")

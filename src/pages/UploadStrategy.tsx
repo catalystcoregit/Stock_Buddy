@@ -270,8 +270,8 @@ export default function UploadStrategy() {
             <div className="min-w-0" role="status"><h3 className="truncate text-[15px] font-semibold" title={pdf.title}>{pdf.title}</h3><p className="mt-1 text-[13px] leading-relaxed text-mute">Saved to <Link to="/strategies?tab=pdfs" className="text-brand underline underline-offset-2">Saved PDFs</Link>. You can test it now, without reviewing any rules.</p></div>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
-            <Link to={`/backtest?pdfId=${pdf.id}`} className="btn-primary !px-5 !py-2.5"><Play size={15} />Run Backtest Now</Link>
-            <button className="btn-ghost !py-2.5" onClick={() => void extract(pdf)}><ScanText size={15} />Extract & Edit Rules (Optional)</button>
+            <Link to={`/backtest?pdfId=${pdf.id}`} className="btn-primary !px-5 !py-2.5"><Play size={15} />Run Backtest on this PDF</Link>
+            <button className="btn-ghost !py-2.5" onClick={() => void extract(pdf)}><ScanText size={15} />Extract Rules (Optional)</button>
           </div>
         </div>
       )}
@@ -338,7 +338,7 @@ export default function UploadStrategy() {
             <CardHeader eyebrow="Rule book" title={reviewing ? 'Extracted rules' : 'Rule review (optional)'} sub={rules.length ? `${rules.length} rules · edit, delete or acknowledge before confirming` : 'Only needed if you want to inspect or edit the rules'}
               right={phase === 'review' && <button className="btn-ghost !text-xs" onClick={() => setAdding(blankRule())}><Plus size={14} />Add rule</button>} />
             {phase === 'extracting' && <div className="grid gap-3 sm:grid-cols-2">{[0, 1, 2, 3].map(i => <div key={i} className="surface space-y-2 p-4"><div className="skeleton h-4 w-1/3" /><div className="skeleton h-5 w-2/3" /><div className="skeleton h-12" /></div>)}</div>}
-            {!reviewing && <EmptyState icon={<ScanText size={26} />} title="No review needed" body="A saved PDF can be backtested as it is. To check how its rules are read, or to change them, choose Extract & Edit Rules after the upload." />}
+            {!reviewing && <EmptyState icon={<ScanText size={26} />} title="No review needed" body="A saved PDF can be backtested as it is. To check how its rules are read, or to change them, choose Extract Rules after the upload." />}
             {(phase === 'review' || phase === 'saved') && (<>
               {found.length > 1 && (
                 <div className="mb-4">

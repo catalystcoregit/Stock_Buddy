@@ -53,15 +53,7 @@ export default function Backtesting() {
   // A PDF can hold several strategies. The first one that can be tested is chosen until the user picks another.
   const [part, setPart] = useState({ pdf: '', index: 0 })
   const partOf = (p: SavedPdf) => (part.pdf === p.id ? part.index : Math.max(0, p.strategies?.findIndex(s => s.testable) ?? 0))
-  const [reading, setReading] = useState(''); const [unread, setUnread] = useState<{ pdf: string; why: string } | null>(null)
-  const toRead = pdf && !pdf.strategies ? pdf.id : ''
-  useEffect(() => {
-    if (!toRead) return
-    let live = true
-    setReading(toRead); setUnread(null)
-    api.preparePdf(toRead).then(p => live && putPdf(p)).catch(e => live && setUnread({ pdf: toRead, why: (e as Error).message })).finally(() => live && setReading(''))
-    return () => { live = false }
-  }, [toRead, putPdf])
+  const [reading, setReading] = useState(false)
   const [range, setRange] = useState<Range>(presets[2].range())
   const [capital, setCapital] = useState(1000000); const [sizing, setSizing] = useState(20)
   const [target, setTarget] = useState(settings.target); const [stop, setStop] = useState(settings.stop)
@@ -110,9 +102,9 @@ export default function Backtesting() {
     setRunning(true); setError(null)
     try {
       let what: { strategyId: string } | { pdfId: string; pdfStrategy: number } = { strategyId: sid }
-      if (pdf) {  // the first time, wait for the PDF to be read; afterwards the server already has its logic
-        const ready = pdf.strategies ? pdf : await api.preparePdf(pdf.id)
-        if (!pdf.strategies) { putPdf(ready); setUnread(null) }
+      if (pdf) {  // the PDF is only read when a test is run; after the first time the server has its logic
+        let ready = pdf
+        if (!pdf.strategies) { setReading(true); ready = await api.preparePdf(pdf.id).finally(() => setReading(false)); putPdf(ready) }
         what = { pdfId: pdf.id, pdfStrategy: partOf(ready) }
       }
       const r = await api.backtest({ ...what, symbol: selected.symbol, exchange: selected.exchange, start: range.start, end: range.end, initialCapital: capital, positionPct: sizing, targetPct: target, stopPct: stop, maxHoldDays: Math.max(0, Math.round(maxHold)), commissionPct: commission, slippagePct: slippage, ambiguousBar })
@@ -126,7 +118,7 @@ export default function Backtesting() {
   const behavior = reduceMotion ? 'auto' : 'smooth'
   useEffect(() => { if (running || error) output.current?.scrollIntoView({ behavior, block: 'start' }) }, [running, error, behavior])
 
-  const runButton = (className?: string) => <button className={cn('btn-primary !px-6 !py-2.5', className)} onClick={run} disabled={running}>{running ? <Loader2 size={16} className="animate-spin" /> : <Play size={15} />}{running ? 'Running' : 'Run Backtest'}</button>
+  const runButton = (className?: string) => <button className={cn('btn-primary !px-6 !py-2.5', className)} onClick={run} disabled={running}>{running ? <Loader2 size={16} className="animate-spin" /> : <Play size={15} />}{reading ? 'Reading PDF' : running ? 'Running' : 'Run Backtest'}</button>
   return (
     <div className="space-y-6" ref={page}>
       <PageHeader eyebrow="Module 03 / Historical simulation" title="Backtesting" sub="Configure capital, position sizing, targets and stop-loss, then review how the strategy would have behaved." actions={<Badge className="num !text-[10px]">HISTORICAL SIMULATION · NOT LIVE TRADING</Badge>} />
@@ -142,8 +134,8 @@ export default function Backtesting() {
             {pdf?.strategies && pdf.strategies.length > 1 && <Select label={`Strategy in this PDF (${pdf.strategies.length} found)`} value={partOf(pdf)} onChange={index => setPart({ pdf: pdf.id, index })} options={pdf.strategies.map((s, value) => ({ value, label: s.testable ? s.name : `${s.name} (cannot be tested)` }))} />}
             {lost && <p role="alert" className="text-xs leading-relaxed text-warn">That saved PDF was not found. It may have been deleted, so another entry is selected.</p>}
             {pdfsError && <p role="alert" className="text-xs leading-relaxed text-warn">Your saved PDFs could not be loaded. {pdfsError}</p>}
-            {pdf && reading === pdf.id && <p role="status" className="flex items-center gap-2 text-xs text-mute"><Loader2 size={13} className="shrink-0 animate-spin text-brand" />Reading the rules in this PDF. This happens once.</p>}
-            {pdf && unread?.pdf === pdf.id && !running && !error && <p role="alert" className="text-xs leading-relaxed text-warn">{unread.why} Run Backtest tries again.</p>}
+            {pdf && reading && <p role="status" className="flex items-center gap-2 text-xs text-mute"><Loader2 size={13} className="shrink-0 animate-spin text-brand" />Reading the rules in this PDF. This happens once.</p>}
+            {pdf && !pdf.strategies && !reading && <p className="text-xs leading-relaxed text-mute">This PDF is read when you run its first backtest. A target, stop-loss or holding limit it states then replaces the value shown here.</p>}
             <div className="space-y-2 border-t border-hair pt-3 text-[11px] leading-relaxed text-mute">
               <p>Bars: <span className="num text-ink">1 day</span>. Signals use the close; orders fill at the next open.</p>
               {saved && <p>{anyLocked ? (pdf ? 'Locked values come from this PDF. To change one, extract its rules in My Strategies.' : 'Locked values come from this strategy. To change one, edit its rules in My Strategies.') : `This ${pdf ? 'PDF' : 'strategy'} does not define a target or stop-loss, so the defaults are shown.`}{saved.exitBasis === 'close' && <> It checks target and stop on the <b className="font-semibold text-ink">closing price</b>, so one candle can never hit both.</>}</p>}

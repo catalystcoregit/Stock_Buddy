@@ -366,16 +366,25 @@ def _pdf_view(row: dict[str, Any]) -> dict[str, Any]:
     if is_current(compiled):
         read = [(s["name"], _rules({"extracted_rules": s["rules"]})) for s in compiled["strategies"]]
         strategies = [{"name": name, "rule_count": len(rules), "params": strategy_params(rules), "testable": has_testable_entry(rules)} for name, rules in read]
-    return {**{k: row.get(k) for k in ("id", "title", "filename", "category", "description", "pdf_size_bytes", "page_count", "created_at", "updated_at")}, "strategies": strategies}
+    return {**{k: row.get(k) for k in ("id", "title", "filename", "category", "description", "storage_path", "pdf_size_bytes", "page_count", "created_at", "updated_at")}, "strategies": strategies}
+
+
+def _pdf_file(repo: Repository, row: dict[str, Any]) -> bytes:
+    if not row.get("storage_path"):
+        raise ApiError(400, "NO_FILE", "This PDF has no stored file.")
+    return repo.get_file(row["storage_path"])
 
 
 def _compiled(repo: Repository, row: dict[str, Any]) -> dict[str, Any]:
-    """The trading logic of a saved PDF: the stored copy, or read from its text now and then stored."""
+    """The trading logic of a saved PDF: the stored copy, or read from the file in storage now and then stored."""
     if is_current(row.get("compiled")):
         return row["compiled"]
     settings = get_settings()
-    found, warnings = extract_strategies(row.get("page_texts") or [], settings)
-    compiled = compile_strategies(found, warnings, settings, row["title"])
+    doc = parse_document(row["filename"], _pdf_file(repo, row))
+    if doc.problem:
+        raise doc.problem
+    found, warnings = extract_strategies(tagged_pages(doc), settings)
+    compiled = compile_strategies(found, doc.warnings + warnings, settings, row["title"])
     try:
         repo.update_pdf(row["id"], {"compiled": compiled})
     except ApiError as exc:  # it only has to be read again next time
@@ -395,11 +404,11 @@ def upload_pdf(repo: Repo, file: Annotated[Optional[UploadFile], File()] = None,
         raise ApiError(doc.problem.status, doc.problem.code, doc.problem.message, {"validation": validation_report(doc)})
     title = clean_text(title).strip() or re.sub(r"[-_\s]+", " ", filename.rsplit(".", 1)[0]).strip()[:160] or "Untitled PDF"
     row = repo.create_pdf({"title": title, "category": category, "description": clean_text(description).strip(), "filename": filename, "pdf_size_bytes": len(data),
-                           "page_count": doc.page_count, "page_texts": [clean_text(p) for p in tagged_pages(doc)]})
+                           "page_count": doc.page_count})
     path = f"{repo.user_id}/{row['id']}/{safe_name(filename)}"
     try:
         repo.put_file(path, data, MIME[doc.kind])
-        row = repo.update_pdf(row["id"], {"pdf_path": path}) or row
+        row = repo.update_pdf(row["id"], {"storage_path": path}) or row
     except ApiError:
         repo.delete_pdf(row["id"])
         raise
@@ -421,9 +430,9 @@ def patch_pdf(repo: Repo, pid: str, body: PdfPatch) -> dict[str, Any]:
 def delete_pdf(repo: Repo, pid: str) -> dict[str, bool]:
     row = _saved_pdf(repo, pid)
     repo.delete_pdf(pid)
-    if row.get("pdf_path"):
+    if row.get("storage_path"):
         try:
-            repo.delete_file(row["pdf_path"])
+            repo.delete_file(row["storage_path"])
         except ApiError as exc:
             log.warning("Could not remove the stored file of PDF %s: %s", pid, exc.message)
     return {"ok": True}
@@ -440,9 +449,7 @@ def prepare_pdf(repo: Repo, pid: str) -> dict[str, Any]:
 def strategy_from_pdf(repo: Repo, pid: str) -> dict[str, Any]:
     """Starts the optional review: a new strategy with its own copy of the file, ready for /api/strategies/{id}/extract."""
     pdf = _saved_pdf(repo, pid)
-    if not pdf.get("pdf_path"):
-        raise ApiError(400, "NO_FILE", "This PDF has no stored file.")
-    data = repo.get_file(pdf["pdf_path"])
+    data = _pdf_file(repo, pdf)
     row = repo.create_strategy({"name": pdf["title"], "description": pdf["description"], "category": pdf["category"], "pdf_filename": pdf["filename"],
                                 "pdf_size_bytes": pdf["pdf_size_bytes"], "page_count": pdf["page_count"], "status": "uploaded"})
     path = f"{repo.user_id}/{row['id']}/{safe_name(pdf['filename'])}"

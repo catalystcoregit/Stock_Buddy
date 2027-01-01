@@ -43,7 +43,7 @@ export interface StrategyParams { targetPct: number | null; stopLossPct: number 
 export interface ConfirmedStrategy { id: string; name: string; category: string; pdf_filename: string | null; rule_count: number; params: StrategyParams }
 /** A document kept as it was uploaded. `strategies` is null until its trading logic has been read, which happens before its first backtest. */
 export interface SavedPdf {
-  id: string; title: string; filename: string; category: string; description: string; pdf_size_bytes: number | null; page_count: number | null; created_at: string; updated_at: string
+  id: string; title: string; filename: string; category: string; description: string; storage_path: string | null; pdf_size_bytes: number | null; page_count: number | null; created_at: string; updated_at: string
   strategies: { name: string; rule_count: number; params: StrategyParams; testable: boolean }[] | null
 }
 export interface FileValidation { ok: boolean; kind: string; sizeBytes: number; pageCount: number | null; textChars: number; message: string | null; warnings: string[]; checks: { key: string; label: string; value: string; status: 'pass' | 'warn' | 'fail' }[] }
@@ -101,9 +101,6 @@ async function uploadForm(file: File, fields: Record<string, string> = {}): Prom
   const f = new FormData(); Object.entries({ ...fields, storage_path: path }).forEach(([k, v]) => f.append(k, v)); return f
 }
 
-/** One request per PDF at a time, so opening the Backtesting page and pressing Run Backtest share the same reading. */
-const reading = new Map<string, Promise<SavedPdf>>()
-
 export const api = {
   health: () => py<Health>('/health'),
 
@@ -125,11 +122,7 @@ export const api = {
   patchPdf: (id: string, p: Partial<{ title: string; description: string; category: string }>) => py<SavedPdf>(`/pdfs/${id}`, json('PATCH', p)),
   deletePdf: (id: string) => py<{ ok: true }>(`/pdfs/${id}`, { method: 'DELETE' }),
   /** Reads the trading logic once; the server keeps it, so every later call and backtest is immediate. */
-  preparePdf: (id: string) => {
-    const running = reading.get(id) ?? py<SavedPdf>(`/pdfs/${id}/prepare`, { method: 'POST' }).finally(() => reading.delete(id))
-    reading.set(id, running)
-    return running
-  },
+  preparePdf: (id: string) => py<SavedPdf>(`/pdfs/${id}/prepare`, { method: 'POST' }),
   /** Starts the optional rule review: creates the strategy that `extract` then fills. */
   strategyFromPdf: (id: string) => py<{ strategy: LiveStrategy }>(`/pdfs/${id}/strategy`, { method: 'POST' }),
 
