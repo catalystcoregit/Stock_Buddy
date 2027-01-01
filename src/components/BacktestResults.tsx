@@ -3,6 +3,7 @@ import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ComposedChart, Cus
 import { Activity, AlertTriangle, ArrowDownRight, Coins, ArrowUpRight, Crosshair, Gauge, Percent, Repeat, Scale, ShieldAlert, Target, TrendingDown, Wallet } from 'lucide-react'
 import type { BacktestResult } from '../lib/api'
 import { bucketSeries, type Bucket } from '../lib/equity'
+import { TRADING_STYLES } from '../lib/risk'
 import type { Trade } from '../data/mock'
 import { PeriodChip } from './DateRange'
 import { TradeDrawer, TradeTable } from './domain'
@@ -177,13 +178,14 @@ const Blotter = memo(function Blotter({ trades, kept, onSelect }: { trades: Trad
 })
 
 const Summary = memo(function Summary({ result }: { result: BacktestResult }) {
-  const m = result.metrics, ml = result.ml
+  const m = result.metrics, ml = result.ml, p = result.params
+  const style = TRADING_STYLES.find(s => s.value === p.tradingStyle)
   const c = { capital: result.params.initialCapital, start: result.params.start, end: result.params.end, symbol: result.stock.symbol, exchange: result.stock.exchange, strategyName: result.strategy.name, target: result.params.targetPct, stop: result.params.stopPct }
   return (
     <>
       <div className="flex flex-wrap items-end justify-between gap-3 pt-2">
         <div className="min-w-0"><div className="eyebrow mb-2">Result</div><h2 className="text-lg font-semibold">{c.strategyName} <span className="text-mute">on</span> <span className="num text-brand">{c.exchange}:{c.symbol}</span></h2></div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-mute"><PeriodChip range={{ start: c.start, end: c.end }} /><span>Capital <span className="num text-ink">{inr(c.capital)}</span></span><span>Target <span className="num text-up">{c.target}%</span></span><span>Stop <span className="num text-down">{c.stop}%</span></span></div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-mute"><PeriodChip range={{ start: c.start, end: c.end }} /><span>Capital <span className="num text-ink">{inr(c.capital)}</span></span><span>Target <span className="num text-up">{c.target}%</span></span><span>Stop <span className="num text-down">{c.stop}%</span></span><span>Position <span className="num text-ink">{p.positionPct}%</span>{p.riskPerTradePct != null && <> at <span className="num text-ink">{Math.min(p.riskPerTradePct, p.stopPct)}%</span> risk</>}</span>{style && <span>{style.label} <span className="num text-ink">{p.tradingStyle === 'intraday' ? 'same day' : `${p.maxHoldDays} days`}</span></span>}</div>
       </div>
       <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <MetricCard hero label="Win rate" numeric={m.winRate} format={n => n.toFixed(1) + '%'} tone={m.winRate >= 50 ? 'up' : 'down'} icon={<Percent size={15} />} sub={<><span className="num">{m.winningTrades}</span> of <span className="num">{m.totalTrades}</span> trades won</>} />

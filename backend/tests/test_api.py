@@ -569,3 +569,30 @@ def test_an_older_local_database_keeps_its_backtests(tmp_path):
             insert into backtests values ('b','s','TCS','NSE','{}','{"metrics":{}}','1');""")
     repo = database.SqliteRepository(tmp_path)
     assert [(h["id"], h["strategyId"], h["pdfId"], h["strategyName"]) for h in repo.list_backtests()] == [("b", "s", None, "Old")]
+
+
+def test_position_size_follows_the_stop_loss_that_is_used(client):
+    pid = save_pdf(client)["id"]
+    # the page only knew its default stop-loss of 5% when it was sent, but the document says 4%
+    out = client.post("/api/backtest/run", json=pdf_body(pid, stopPct=5, positionPct=20, riskPerTradePct=1)).json()
+    assert (out["params"]["stopPct"], out["params"]["positionPct"], out["params"]["riskPerTradePct"]) == (4, 25, 1)
+    first = out["trades"][0]
+    assert 0.24 < first["quantity"] * first["entryPrice"] / 1_000_000 <= 0.25
+    sid = confirmed(client)
+    run = lambda **kw: client.post("/api/backtest/run", json=body(sid, **kw))  # noqa: E731
+    assert run(stopPct=3, riskPerTradePct=1).json()["params"]["positionPct"] == 33.33
+    assert run(stopPct=0.5, riskPerTradePct=1).json()["params"]["positionPct"] == 100
+    assert run(positionPct=15).json()["params"]["positionPct"] == 15
+    assert run(riskPerTradePct=0).status_code == 400
+
+
+def test_the_trading_style_decides_how_long_a_trade_stays_open(client):
+    pid = save_pdf(client)["id"]  # the document closes trades after 10 days
+    run = lambda **kw: client.post("/api/backtest/run", json=pdf_body(pid, targetPct=30, **kw)).json()  # noqa: E731
+    days, swing, intraday = run(tradingStyle="positional", maxHoldDays=60), run(tradingStyle="swing", maxHoldDays=10), run(tradingStyle="intraday")
+    assert (days["params"]["maxHoldDays"], days["params"]["tradingStyle"]) == (60, "positional") and any("allows 10 trading day(s). This backtest used 60" in w for w in days["warnings"])
+    assert swing["trades"] == run()["trades"] and not any("This backtest used" in w for w in swing["warnings"])
+    assert intraday["trades"] and all(t["entryDate"] == t["exitDate"] for t in intraday["trades"]) and any("approximated with daily candles" in w for w in intraday["warnings"])
+    assert intraday["params"]["maxHoldDays"] == 1 and max(t["holdDays"] for t in swing["trades"]) <= 10
+    assert client.post("/api/backtest/run", json=pdf_body(pid, tradingStyle="swing", maxHoldDays=60)).status_code == 400
+    assert client.post("/api/backtest/run", json=pdf_body(pid, tradingStyle="scalping")).status_code == 400

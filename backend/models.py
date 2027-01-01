@@ -8,6 +8,8 @@ from typing import Annotated, Any, Literal, Optional
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
 
+from services.risk import TradingStyle, style_for
+
 RuleType = Literal["entry", "exit", "filter", "target", "stop_loss"]
 Operator = Literal["<", "<=", ">", ">=", "=="]
 Category = Literal["Value", "Growth", "Quality", "Technical", "Hybrid", "Momentum", "Mean Reversion"]
@@ -132,12 +134,17 @@ class BacktestRequest(BaseModel):
     start: date
     end: date
     initial_capital: float = Field(default=1_000_000, gt=0, le=1e12)
+    #: Used only when risk_per_trade_pct is not given.
     position_pct: float = Field(default=20, gt=0, le=100)
+    #: Percent of the account lost when a trade closes at its stop-loss. The position size is then worked out from the stop-loss that is really used.
+    risk_per_trade_pct: Optional[float] = Field(default=None, gt=0, le=10)
     #: None means "use the value saved with the strategy".
     target_pct: Optional[float] = Field(default=None, gt=0, le=1000)
     stop_pct: Optional[float] = Field(default=None, gt=0, lt=100)
     #: 0 means "no time limit".
     max_hold_days: Optional[int] = Field(default=None, ge=0, le=2000)
+    #: When given, its holding period wins over the document's. Without max_hold_days the style's own number of days is used.
+    trading_style: Optional[TradingStyle] = None
     commission_pct: float = Field(default=0.1, ge=0, le=5)
     slippage_pct: float = Field(default=0.05, ge=0, le=5)
     ambiguous_bar: Optional[Literal["stop", "target"]] = None
@@ -150,4 +157,6 @@ class BacktestRequest(BaseModel):
             raise ValueError("Start date must be before the end date.")
         if self.start.year < 1980:
             raise ValueError("Start date is too early.")
+        if self.trading_style and self.max_hold_days and style_for(self.max_hold_days) != self.trading_style:
+            raise ValueError("The holding period does not match the trading style.")
         return self

@@ -213,3 +213,13 @@ def test_stochastic_d_uses_the_lookback_of_k_even_in_rules_saved_with_its_smooth
     assert normalize_all(saved)[0].compare_period == 14
     flipped = rule(metric="stoch_d", period=3, operator="<", compare_metric="stoch_k", compare_period=14)
     assert normalize_all([flipped])[0].period == 14
+
+
+def test_same_day_trades_close_on_the_entry_day():
+    flat = [(100, 100, 100, 100)] + [(101, 102, 100.5, 101.5)] * 4
+    t = go(flat, max_hold=1, same_day=True)["trades"][0]
+    assert (t["outcome"], t["entryDate"], t["exitDate"], t["exitPrice"], t["holdDays"]) == ("Time Exit", "2024-01-02", "2024-01-02", 101.5, 0)
+    assert go([flat[0], (100, 111, 99, 105)], max_hold=1, same_day=True)["trades"][0]["outcome"] == "Target Hit"
+    # a close on the signal level opens the next trade on the following day, and the account value has no gaps
+    r = go([(100, 101, 99, 100)] * 5, max_hold=1, same_day=True)
+    assert [x["holdDays"] for x in r["trades"]] == [0] * 4 and len(r["equity"]) == 5 and all(e["equity"] == e["equity"] for e in r["equity"])

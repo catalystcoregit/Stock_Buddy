@@ -99,6 +99,8 @@ FastAPI backend (`backend/`) at `/api`. Import the repository, leave the build s
   not present in the computed facts; the code-generated explanation is used instead.
 - Backtest: daily bars, signal at close -> fill at next open, one long position at a time, commission + slippage per side,
   gap-aware exits, a candle touching both target and stop resolves to the stop by default (configurable).
+- Position size is never typed in: `min(100, risk per trade / stop-loss * 100)` percent of the account, with 1% risk by default (`src/lib/risk.ts`, repeated in `backend/services/risk.py`).
+- Trading style sets the holding limit: Intraday closes on the entry day (approximated with daily candles), Swing after 10 trading days, Positional after 60. A period stated in the document is used exactly until the user picks a style.
 - Paper trading: the Paper Trading page evaluates confirmed rules against the latest daily indicator values and a Twelve Data quote, then stores virtual positions in Supabase. It never submits broker orders.
 
 ## Known limitations

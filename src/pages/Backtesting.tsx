@@ -7,7 +7,8 @@ import { StockPicker } from '../components/StockPicker'
 import type { Kept } from '../components/BacktestResults'
 import { DateRangeSelector, PeriodChip, presets, type Range } from '../components/DateRange'
 import { Card, CardHeader, ChartSkeleton, Badge, EmptyState, NumberField, PageHeader, Select, CardSkeleton } from '../components/ui/primitives'
-import { cn, RUN_BACKTEST } from '../lib/utils'
+import { holdingWindow, presetDays, RISK_LEVELS, sizePosition, TRADING_STYLES, type Sizing, type TradingStyle } from '../lib/risk'
+import { cn, inr, RUN_BACKTEST } from '../lib/utils'
 
 /** The charts are a separate download. It starts as soon as this page opens, so it is ready before the first result. */
 const loadResults = () => import('../components/BacktestResults')
@@ -34,6 +35,17 @@ function RiskRewardBar({ stop, target }: { stop: number; target: number }) {
   )
 }
 
+/** Worked out from the capital, the risk limit and the stop-loss. It is never typed in. */
+function PositionSize({ sizing, target }: { sizing: Sizing | null; target: number }) {
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between gap-1.5 text-xs font-medium text-mute"><span>Position size</span><span className="num shrink-0 rounded-sm border border-brand/25 bg-brand/[0.08] px-1 text-[9px] font-medium leading-[14px] text-brand">AUTO</span></div>
+      <output aria-label="Position size" className="input input-locked num block" title="Calculated from your capital, risk per trade and stop-loss">{sizing ? `${sizing.positionPct}% · ${inr(sizing.allocated)} · ${sizing.riskPct}% risk` : 'Needs capital and a stop-loss'}</output>
+      {sizing && <p className="mt-1.5 text-[11px] leading-relaxed text-mute">First trade: about <span className="num text-down">{inr(sizing.maxRisk)}</span> lost at the stop-loss{target > 0 && <>, <span className="num text-up">{inr(sizing.allocated * target / 100)}</span> gained at the target</>}, before costs and price gaps. {sizing.capped ? 'The stop-loss is tighter than the risk limit, so the position is capped at 100% of capital.' : 'Later trades use the same % of the account.'}</p>}
+    </div>
+  )
+}
+
 export default function Backtesting() {
   const { liveStrategyId, setLiveStrategyId, savedPdfs, pdfsLoading, pdfsError, putPdf, livePdfId, setLivePdfId, selected, selectLive, settings, toast, reduceMotion } = useApp()
   const nav = useNavigate()
@@ -48,6 +60,7 @@ export default function Backtesting() {
   const sid = pdf ? '' : confirmed.some(s => s.id === liveStrategyId) ? liveStrategyId : confirmed[0]?.id ?? ''
   const choose = (v: string) => {
     const [kind, id] = v.split(':')
+    setPicked(null)
     if (kind === 'pdf') { setLivePdfId(id); nav(`/backtest?pdfId=${id}`, { replace: true }) } else { setLiveStrategyId(id); nav('/backtest', { replace: true }) }
   }
   // A PDF can hold several strategies. The first one that can be tested is chosen until the user picks another.
@@ -55,9 +68,9 @@ export default function Backtesting() {
   const partOf = (p: SavedPdf) => (part.pdf === p.id ? part.index : Math.max(0, p.strategies?.findIndex(s => s.testable) ?? 0))
   const [reading, setReading] = useState(false)
   const [range, setRange] = useState<Range>(presets[2].range())
-  const [capital, setCapital] = useState(1000000); const [sizing, setSizing] = useState(20)
+  const [capital, setCapital] = useState(1000000); const [riskPct, setRiskPct] = useState<number>(1)
   const [target, setTarget] = useState(settings.target); const [stop, setStop] = useState(settings.stop)
-  const [maxHold, setMaxHold] = useState(30); const [commission, setCommission] = useState(0.1); const [slippage, setSlippage] = useState(0.05)
+  const [picked, setPicked] = useState<{ source: string; style: TradingStyle } | null>(null); const [commission, setCommission] = useState(0.1); const [slippage, setSlippage] = useState(0.05)
   const [ambiguousBar, setAmbiguousBar] = useState<'stop' | 'target'>('stop')
   const [running, setRunning] = useState(false); const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<BacktestResult | null>(null)
@@ -75,13 +88,18 @@ export default function Backtesting() {
   // Choosing a strategy loads the values from its document; anything it does not define falls back to the defaults.
   useEffect(() => {
     if (!saved) return
-    setTarget(saved.targetPct ?? settings.target); setStop(saved.stopLossPct ?? settings.stop); setMaxHold(saved.maxHoldingDays ?? 30)
+    setTarget(saved.targetPct ?? settings.target); setStop(saved.stopLossPct ?? settings.stop)
     setAmbiguousBar(saved.conflictResolution === 'target_first' ? 'target' : 'stop')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filledFrom])
 
   // A value the document defines is shown locked; the rest stays editable.
-  const locked = { target: saved?.targetPct != null, stop: saved?.stopLossPct != null, hold: saved?.maxHoldingDays != null, conflict: saved?.conflictResolution != null }
+  const locked = { target: saved?.targetPct != null, stop: saved?.stopLossPct != null, conflict: saved?.conflictResolution != null }
+  // Both follow the form directly, so they can never lag behind it. A picked style belongs to the strategy it was picked for.
+  const sizing = sizePosition(capital, riskPct, stop)
+  const pick = picked?.source === source ? picked.style : null
+  const hold = holdingWindow(saved?.maxHoldingDays, pick)
+  const setStyle = (style: TradingStyle | null) => setPicked(style && { source, style })
   const anyLocked = Object.values(locked).some(Boolean)
 
   /** The first thing that stops a run, in words the user can act on. Pressing Run Backtest always runs the test or says this. */
@@ -90,24 +108,27 @@ export default function Backtesting() {
     : !selected ? 'Choose a stock first.'
     : !range.start || !range.end || range.start >= range.end ? 'The start date must be before the end date.'
     : !(target > 0 && stop > 0 && stop < 100) ? 'Target and stop-loss must be above 0.'
-    : !(capital > 0 && sizing > 0 && sizing <= 100) ? 'Enter a capital amount, and a position size from 1 to 100%.' : null
+    : !sizing ? 'Enter a capital amount above 0.' : null
   const page = useRef<HTMLDivElement>(null), output = useRef<HTMLDivElement>(null)
   const run = async () => {
     if (running) return
-    if (problem || !selected) {
+    if (problem || !selected || !sizing) {
       toast({ kind: 'error', title: 'Backtest not started', body: problem ?? '' })
       if (!loading && source && !selected) page.current?.querySelector<HTMLInputElement>('[aria-label="Search stock"]')?.focus()
       return
     }
     setRunning(true); setError(null)
     try {
+      let size = sizing, window = hold
       let what: { strategyId: string } | { pdfId: string; pdfStrategy: number } = { strategyId: sid }
       if (pdf) {  // the PDF is only read when a test is run; after the first time the server has its logic
         let ready = pdf
         if (!pdf.strategies) { setReading(true); ready = await api.preparePdf(pdf.id).finally(() => setReading(false)); putPdf(ready) }
+        const read = ready.strategies?.[partOf(ready)]?.params
+        size = sizePosition(capital, riskPct, read?.stopLossPct ?? stop) ?? sizing; window = holdingWindow(read?.maxHoldingDays, pick)
         what = { pdfId: pdf.id, pdfStrategy: partOf(ready) }
       }
-      const r = await api.backtest({ ...what, symbol: selected.symbol, exchange: selected.exchange, start: range.start, end: range.end, initialCapital: capital, positionPct: sizing, targetPct: target, stopPct: stop, maxHoldDays: Math.max(0, Math.round(maxHold)), commissionPct: commission, slippagePct: slippage, ambiguousBar })
+      const r = await api.backtest({ ...what, symbol: selected.symbol, exchange: selected.exchange, start: range.start, end: range.end, initialCapital: capital, positionPct: size.positionPct, riskPerTradePct: riskPct, targetPct: target, stopPct: stop, maxHoldDays: window.days, tradingStyle: window.style, commissionPct: commission, slippagePct: slippage, ambiguousBar })
       setResult(r); toast({ kind: 'success', title: 'Backtest complete', body: `${r.strategy.name} on ${r.stock.exchange}:${r.stock.symbol} · ${r.metrics.totalTrades} trade(s)${r.jobId ? ' · saved to your history' : ''}` }, true)
     } catch (e) { setError(e instanceof ApiError ? e.message : 'Backtest failed.') } finally { setRunning(false) }
   }
@@ -131,11 +152,11 @@ export default function Backtesting() {
               ...savedPdfs.map(p => ({ value: `pdf:${p.id}`, label: p.title, group: 'Saved PDFs (Direct Backtest)' })),
               ...confirmed.map(s => ({ value: `strategy:${s.id}`, label: s.name, group: 'Confirmed Extracted Strategies' })),
             ] : [{ value: '', label: loading ? 'Loading…' : 'Nothing saved yet' }]} />
-            {pdf?.strategies && pdf.strategies.length > 1 && <Select label={`Strategy in this PDF (${pdf.strategies.length} found)`} value={partOf(pdf)} onChange={index => setPart({ pdf: pdf.id, index })} options={pdf.strategies.map((s, value) => ({ value, label: s.testable ? s.name : `${s.name} (cannot be tested)` }))} />}
+            {pdf?.strategies && pdf.strategies.length > 1 && <Select label={`Strategy in this PDF (${pdf.strategies.length} found)`} value={partOf(pdf)} onChange={index => { setPart({ pdf: pdf.id, index }); setPicked(null) }} options={pdf.strategies.map((s, value) => ({ value, label: s.testable ? s.name : `${s.name} (cannot be tested)` }))} />}
             {lost && <p role="alert" className="text-xs leading-relaxed text-warn">That saved PDF was not found. It may have been deleted, so another entry is selected.</p>}
             {pdfsError && <p role="alert" className="text-xs leading-relaxed text-warn">Your saved PDFs could not be loaded. {pdfsError}</p>}
             {pdf && reading && <p role="status" className="flex items-center gap-2 text-xs text-mute"><Loader2 size={13} className="shrink-0 animate-spin text-brand" />Reading the rules in this PDF. This happens once.</p>}
-            {pdf && !pdf.strategies && !reading && <p className="text-xs leading-relaxed text-mute">This PDF is read when you run its first backtest. A target, stop-loss or holding limit it states then replaces the value shown here.</p>}
+            {pdf && !pdf.strategies && !reading && <p className="text-xs leading-relaxed text-mute">This PDF is read when you run its first backtest. A target or stop-loss it states then replaces the value shown here, and the position size follows. Its holding period applies unless you pick a trading style.</p>}
             <div className="space-y-2 border-t border-hair pt-3 text-[11px] leading-relaxed text-mute">
               <p>Bars: <span className="num text-ink">1 day</span>. Signals use the close; orders fill at the next open.</p>
               {saved && <p>{anyLocked ? (pdf ? 'Locked values come from this PDF. To change one, extract its rules in My Strategies.' : 'Locked values come from this strategy. To change one, edit its rules in My Strategies.') : `This ${pdf ? 'PDF' : 'strategy'} does not define a target or stop-loss, so the defaults are shown.`}{saved.exitBasis === 'close' && <> It checks target and stop on the <b className="font-semibold text-ink">closing price</b>, so one candle can never hit both.</>}</p>}
@@ -144,11 +165,17 @@ export default function Backtesting() {
           <Bay title="Risk & execution" icon={<SlidersHorizontal size={13} />} className="md:order-3 md:col-span-2 xl:order-none xl:col-span-1">
             <div className="grid grid-cols-2 content-start gap-x-3 gap-y-3.5">
               <NumberField label="Initial capital" value={capital} onChange={setCapital} suffix="₹" step={50000} min={10000} />
-              <NumberField label="Position size" value={sizing} onChange={setSizing} suffix="%" min={1} max={100} />
+              <Select label="Risk per trade" value={riskPct} onChange={setRiskPct} options={RISK_LEVELS.map(value => ({ value: value as number, label: `${value}% of capital` }))} />
               <NumberField label="Target" locked={locked.target} value={target} onChange={setTarget} suffix="%" step={0.5} min={0.5} />
               <NumberField label="Stop-loss" locked={locked.stop} value={stop} onChange={setStop} suffix="%" step={0.5} min={0.5} />
+              <div className="col-span-2"><PositionSize sizing={sizing} target={target} /></div>
               <div className="col-span-2"><RiskRewardBar stop={stop} target={target} /></div>
-              <div className="col-span-2"><NumberField label="Max holding" locked={locked.hold} value={maxHold} onChange={setMaxHold} suffix="trading days" min={0} /></div>
+              <div className="col-span-2">
+                <Select label="Trading style" value={hold.style} onChange={setStyle} options={TRADING_STYLES} />
+                <p className="mt-1.5 text-[11px] leading-relaxed text-mute" aria-live="polite">Auto holding period: <span className="num text-ink">{hold.style === 'intraday' ? '1 trading day' : `${hold.days} trading days`}</span>{hold.fromDocument && ', from your document'}. {hold.style === 'intraday' && 'Approximated with daily candles: buys at the open and exits by the same day\'s close. '}
+                  {hold.fromDocument && hold.days !== presetDays(hold.style) && <button type="button" className="font-semibold text-brand" onClick={() => setStyle(hold.style)}>Use {presetDays(hold.style)} days</button>}
+                  {!hold.fromDocument && !!saved?.maxHoldingDays && hold.days !== saved.maxHoldingDays && <button type="button" className="font-semibold text-brand" onClick={() => setStyle(null)}>Use the document's {saved.maxHoldingDays} day{saved.maxHoldingDays === 1 ? '' : 's'}</button>}</p>
+              </div>
               <Select className="col-span-2" label="If one candle hits both" locked={locked.conflict} value={ambiguousBar} onChange={v => setAmbiguousBar(v as "stop" | "target")} options={[{ value: "stop", label: "Stop first (conservative)" }, { value: "target", label: "Target first" }]} />
               <NumberField label="Commission / side" value={commission} onChange={setCommission} suffix="%" step={0.01} />
               <NumberField label="Slippage / side" value={slippage} onChange={setSlippage} suffix="%" step={0.01} />
