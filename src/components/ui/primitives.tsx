@@ -98,9 +98,9 @@ export function Segmented<T extends string>({ options, value, onChange, size = '
 
 export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: readonly T[]; value: T; onChange: (v: T) => void }) {
   return (
-    <div className="flex gap-1 overflow-x-auto border-b border-line">
+    <div role="tablist" className="flex gap-1 overflow-x-auto border-b border-line">
       {tabs.map(t => (
-        <button key={t} onClick={() => onChange(t)} className={cn('relative whitespace-nowrap px-4 py-2.5 text-sm font-medium transition-colors duration-150', value === t ? 'text-ink' : 'text-mute hover:text-ink')}>
+        <button key={t} role="tab" aria-selected={value === t} onClick={() => onChange(t)} className={cn('relative whitespace-nowrap px-4 py-2.5 text-sm font-medium transition-colors duration-150', value === t ? 'text-ink' : 'text-mute hover:text-ink')}>
           {t}{value === t && <motion.span layoutId="tabline" className="absolute inset-x-2 -bottom-px h-0.5 bg-brand" />}
         </button>
       ))}
@@ -109,14 +109,17 @@ export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: readon
 }
 
 export function Select<T extends string | number>({ value, onChange, options, className, label, locked }: {
-  value: T; onChange: (v: T) => void; options: readonly (T | { value: T; label: string })[]; className?: string; label?: string; locked?: boolean
+  value: T; onChange: (v: T) => void; options: readonly (T | { value: T; label: string; group?: string })[]; className?: string; label?: string; locked?: boolean
 }) {
+  const items = options.map(o => (typeof o === 'object' ? o : { value: o, label: String(o), group: undefined }))
+  const groups = [...new Set(items.map(o => o.group))]
+  const option = (o: { value: T; label: string }) => <option key={String(o.value)} value={o.value}>{o.label}</option>
   return (
     <div className={className}>
       {label && (locked ? <LockedLabel label={label} /> : <label className="label">{label}</label>)}
       <div className="relative">
         <select value={value} aria-label={label} disabled={locked} title={locked ? LOCK_HINT : undefined} onChange={e => onChange((typeof value === 'number' ? Number(e.target.value) : e.target.value) as T)} className={cn('input cursor-pointer appearance-none truncate pr-9', locked && 'input-locked')}>
-          {options.map(o => { const v = typeof o === 'object' ? o.value : o; const l = typeof o === 'object' ? o.label : String(o); return <option key={String(v)} value={v}>{l}</option> })}
+          {groups.map(g => { const inside = items.filter(o => o.group === g).map(option); return g ? <optgroup key={g} label={g}>{inside}</optgroup> : inside })}
         </select>
         {!locked && <ChevronDown size={15} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-mute" />}
       </div>
@@ -124,7 +127,7 @@ export function Select<T extends string | number>({ value, onChange, options, cl
   )
 }
 
-const LOCK_HINT = "Set by this strategy's rules. Edit the rules in My Strategies to change it."
+const LOCK_HINT = "Set by the document. To change it, edit the extracted rules in My Strategies."
 /** Field header for a value that comes from the strategy document. */
 function LockedLabel({ label }: { label: string }) {
   return (

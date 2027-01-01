@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { CalendarRange, Crosshair, Loader2, Play, SlidersHorizontal } from 'lucide-react'
 import { useApp } from '../context/AppContext'
-import { api, ApiError, type BacktestResult, type ConfirmedStrategy } from '../lib/api'
+import { api, ApiError, type BacktestResult, type ConfirmedStrategy, type SavedPdf } from '../lib/api'
 import { StockPicker } from '../components/StockPicker'
 import type { Kept } from '../components/BacktestResults'
 import { DateRangeSelector, PeriodChip, presets, type Range } from '../components/DateRange'
@@ -34,9 +35,33 @@ function RiskRewardBar({ stop, target }: { stop: number; target: number }) {
 }
 
 export default function Backtesting() {
-  const { liveStrategyId, setLiveStrategyId, selected, selectLive, settings, toast, reduceMotion } = useApp()
-  const [confirmed, setConfirmed] = useState<ConfirmedStrategy[]>([]); const [loading, setLoading] = useState(true)
-  const sid = confirmed.some(s => s.id === liveStrategyId) ? liveStrategyId : confirmed[0]?.id ?? ''
+  const { liveStrategyId, setLiveStrategyId, savedPdfs, pdfsLoading, pdfsError, putPdf, livePdfId, setLivePdfId, selected, selectLive, settings, toast, reduceMotion } = useApp()
+  const nav = useNavigate()
+  const [confirmed, setConfirmed] = useState<ConfirmedStrategy[]>([]); const [strategiesLoading, setLoading] = useState(true)
+  const loading = strategiesLoading || pdfsLoading
+  // What is tested: the PDF named in the address or chosen earlier, else a confirmed strategy, else the newest PDF.
+  const urlPdf = useSearchParams()[0].get('pdfId')
+  useEffect(() => { if (urlPdf) setLivePdfId(urlPdf) }, [urlPdf, setLivePdfId])
+  const askedPdf = urlPdf ?? livePdfId
+  const pdf = savedPdfs.find(p => p.id === askedPdf) ?? (!askedPdf && !strategiesLoading && !confirmed.length ? savedPdfs[0] : undefined)
+  const lost = !!urlPdf && !loading && !pdfsError && !pdf
+  const sid = pdf ? '' : confirmed.some(s => s.id === liveStrategyId) ? liveStrategyId : confirmed[0]?.id ?? ''
+  const choose = (v: string) => {
+    const [kind, id] = v.split(':')
+    if (kind === 'pdf') { setLivePdfId(id); nav(`/backtest?pdfId=${id}`, { replace: true }) } else { setLiveStrategyId(id); nav('/backtest', { replace: true }) }
+  }
+  // A PDF can hold several strategies. The first one that can be tested is chosen until the user picks another.
+  const [part, setPart] = useState({ pdf: '', index: 0 })
+  const partOf = (p: SavedPdf) => (part.pdf === p.id ? part.index : Math.max(0, p.strategies?.findIndex(s => s.testable) ?? 0))
+  const [reading, setReading] = useState(''); const [unread, setUnread] = useState<{ pdf: string; why: string } | null>(null)
+  const toRead = pdf && !pdf.strategies ? pdf.id : ''
+  useEffect(() => {
+    if (!toRead) return
+    let live = true
+    setReading(toRead); setUnread(null)
+    api.preparePdf(toRead).then(p => live && putPdf(p)).catch(e => live && setUnread({ pdf: toRead, why: (e as Error).message })).finally(() => live && setReading(''))
+    return () => { live = false }
+  }, [toRead, putPdf])
   const [range, setRange] = useState<Range>(presets[2].range())
   const [capital, setCapital] = useState(1000000); const [sizing, setSizing] = useState(20)
   const [target, setTarget] = useState(settings.target); const [stop, setStop] = useState(settings.stop)
@@ -52,22 +77,24 @@ export default function Backtesting() {
     api.confirmedStrategies().then(r => live && setConfirmed(r.strategies)).catch(e => live && setError((e as Error).message)).finally(() => live && setLoading(false))
     return () => { live = false }
   }, [])
-  const saved = confirmed.find(s => s.id === sid)?.params
+  const saved = pdf ? pdf.strategies?.[partOf(pdf)]?.params : confirmed.find(s => s.id === sid)?.params
+  const source = pdf ? `pdf:${pdf.id}` : sid ? `strategy:${sid}` : ''
+  const filledFrom = saved ? `${source}:${pdf ? partOf(pdf) : ''}` : ''
   // Choosing a strategy loads the values from its document; anything it does not define falls back to the defaults.
   useEffect(() => {
     if (!saved) return
     setTarget(saved.targetPct ?? settings.target); setStop(saved.stopLossPct ?? settings.stop); setMaxHold(saved.maxHoldingDays ?? 30)
     setAmbiguousBar(saved.conflictResolution === 'target_first' ? 'target' : 'stop')
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [saved])
+  }, [filledFrom])
 
   // A value the document defines is shown locked; the rest stays editable.
   const locked = { target: saved?.targetPct != null, stop: saved?.stopLossPct != null, hold: saved?.maxHoldingDays != null, conflict: saved?.conflictResolution != null }
   const anyLocked = Object.values(locked).some(Boolean)
 
   /** The first thing that stops a run, in words the user can act on. Pressing Run Backtest always runs the test or says this. */
-  const problem = loading ? 'Your strategies are still loading. Try again in a moment.'
-    : !sid ? 'Confirm a strategy first, in My Strategies.'
+  const problem = loading ? 'Your PDFs and strategies are still loading. Try again in a moment.'
+    : !source ? 'Upload a PDF first, in Upload Strategy.'
     : !selected ? 'Choose a stock first.'
     : !range.start || !range.end || range.start >= range.end ? 'The start date must be before the end date.'
     : !(target > 0 && stop > 0 && stop < 100) ? 'Target and stop-loss must be above 0.'
@@ -77,12 +104,18 @@ export default function Backtesting() {
     if (running) return
     if (problem || !selected) {
       toast({ kind: 'error', title: 'Backtest not started', body: problem ?? '' })
-      if (!loading && sid && !selected) page.current?.querySelector<HTMLInputElement>('[aria-label="Search stock"]')?.focus()
+      if (!loading && source && !selected) page.current?.querySelector<HTMLInputElement>('[aria-label="Search stock"]')?.focus()
       return
     }
     setRunning(true); setError(null)
     try {
-      const r = await api.backtest({ strategyId: sid, symbol: selected.symbol, exchange: selected.exchange, start: range.start, end: range.end, initialCapital: capital, positionPct: sizing, targetPct: target, stopPct: stop, maxHoldDays: Math.max(0, Math.round(maxHold)), commissionPct: commission, slippagePct: slippage, ambiguousBar })
+      let what: { strategyId: string } | { pdfId: string; pdfStrategy: number } = { strategyId: sid }
+      if (pdf) {  // the first time, wait for the PDF to be read; afterwards the server already has its logic
+        const ready = pdf.strategies ? pdf : await api.preparePdf(pdf.id)
+        if (!pdf.strategies) { putPdf(ready); setUnread(null) }
+        what = { pdfId: pdf.id, pdfStrategy: partOf(ready) }
+      }
+      const r = await api.backtest({ ...what, symbol: selected.symbol, exchange: selected.exchange, start: range.start, end: range.end, initialCapital: capital, positionPct: sizing, targetPct: target, stopPct: stop, maxHoldDays: Math.max(0, Math.round(maxHold)), commissionPct: commission, slippagePct: slippage, ambiguousBar })
       setResult(r); toast({ kind: 'success', title: 'Backtest complete', body: `${r.strategy.name} on ${r.stock.exchange}:${r.stock.symbol} · ${r.metrics.totalTrades} trade(s)${r.jobId ? ' · saved to your history' : ''}` }, true)
     } catch (e) { setError(e instanceof ApiError ? e.message : 'Backtest failed.') } finally { setRunning(false) }
   }
@@ -102,10 +135,18 @@ export default function Backtesting() {
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           <Bay title="Instrument & strategy" icon={<Crosshair size={13} />} className="space-y-4">
             <StockPicker label="Stock" value={selected} onSelect={h => selectLive({ symbol: h.symbol, exchange: h.exchange, name: h.name })} />
-            <Select label="Strategy (confirmed only)" value={sid} onChange={setLiveStrategyId} options={confirmed.length ? confirmed.map(s => ({ value: s.id, label: s.name })) : [{ value: "", label: "No confirmed strategies" }]} />
+            <Select label="Saved PDF or strategy" value={source} onChange={choose} options={source ? [
+              ...savedPdfs.map(p => ({ value: `pdf:${p.id}`, label: p.title, group: 'Saved PDFs (Direct Backtest)' })),
+              ...confirmed.map(s => ({ value: `strategy:${s.id}`, label: s.name, group: 'Confirmed Extracted Strategies' })),
+            ] : [{ value: '', label: loading ? 'Loading…' : 'Nothing saved yet' }]} />
+            {pdf?.strategies && pdf.strategies.length > 1 && <Select label={`Strategy in this PDF (${pdf.strategies.length} found)`} value={partOf(pdf)} onChange={index => setPart({ pdf: pdf.id, index })} options={pdf.strategies.map((s, value) => ({ value, label: s.testable ? s.name : `${s.name} (cannot be tested)` }))} />}
+            {lost && <p role="alert" className="text-xs leading-relaxed text-warn">That saved PDF was not found. It may have been deleted, so another entry is selected.</p>}
+            {pdfsError && <p role="alert" className="text-xs leading-relaxed text-warn">Your saved PDFs could not be loaded. {pdfsError}</p>}
+            {pdf && reading === pdf.id && <p role="status" className="flex items-center gap-2 text-xs text-mute"><Loader2 size={13} className="shrink-0 animate-spin text-brand" />Reading the rules in this PDF. This happens once.</p>}
+            {pdf && unread?.pdf === pdf.id && !running && !error && <p role="alert" className="text-xs leading-relaxed text-warn">{unread.why} Run Backtest tries again.</p>}
             <div className="space-y-2 border-t border-hair pt-3 text-[11px] leading-relaxed text-mute">
               <p>Bars: <span className="num text-ink">1 day</span>. Signals use the close; orders fill at the next open.</p>
-              {saved && <p>{anyLocked ? 'Locked values come from this strategy. To change one, edit its rules in My Strategies.' : 'This strategy does not define a target or stop-loss, so the defaults are shown.'}{saved.exitBasis === 'close' && <> It checks target and stop on the <b className="font-semibold text-ink">closing price</b>, so one candle can never hit both.</>}</p>}
+              {saved && <p>{anyLocked ? (pdf ? 'Locked values come from this PDF. To change one, extract its rules in My Strategies.' : 'Locked values come from this strategy. To change one, edit its rules in My Strategies.') : `This ${pdf ? 'PDF' : 'strategy'} does not define a target or stop-loss, so the defaults are shown.`}{saved.exitBasis === 'close' && <> It checks target and stop on the <b className="font-semibold text-ink">closing price</b>, so one candle can never hit both.</>}</p>}
             </div>
           </Bay>
           <Bay title="Risk & execution" icon={<SlidersHorizontal size={13} />} className="md:order-3 md:col-span-2 xl:order-none xl:col-span-1">
@@ -134,7 +175,7 @@ export default function Backtesting() {
 
       <div ref={output} className="scroll-mt-20 space-y-6">
       {error && !running && <div role="alert" className="rounded-md border border-down/30 bg-down/10 p-4 text-[13px] text-down">{error}{result && ' The result below is from your previous run.'}</div>}
-      {running ? (<><div className="grid grid-cols-2 gap-4 md:grid-cols-4">{Array.from({ length: 4 }).map((_, i) => <CardSkeleton key={i} rows={1} />)}</div><Card><ChartSkeleton h={300} /></Card></>) : !result ? (error ? null : <EmptyState icon={<Crosshair size={24} />} title="No backtest yet" body={loading ? "Loading your confirmed strategies…" : confirmed.length ? "Pick a stock and period, then run the backtest." : "Confirm a strategy first (Upload Strategy), then come back."} />) : result.trades.length === 0 ? <div className="space-y-3"><EmptyState title="No trades were triggered" body="Nothing is estimated: with these rules and this period, no entry signal occurred. Try a longer period." />{result.warnings.map(w => <div key={w} className="rounded-md border border-warn/25 bg-warn/[0.07] p-3 text-xs text-warn">{w}</div>)}</div> : (
+      {running ? (<><div className="grid grid-cols-2 gap-4 md:grid-cols-4">{Array.from({ length: 4 }).map((_, i) => <CardSkeleton key={i} rows={1} />)}</div><Card><ChartSkeleton h={300} /></Card></>) : !result ? (error ? null : <EmptyState icon={<Crosshair size={24} />} title="No backtest yet" body={loading ? "Loading your PDFs and strategies…" : source ? "Pick a stock and period, then run the backtest." : "Upload a PDF first (Upload Strategy), then come back."} />) : result.trades.length === 0 ? <div className="space-y-3"><EmptyState title="No trades were triggered" body="Nothing is estimated: with these rules and this period, no entry signal occurred. Try a longer period." />{result.usedRules.length > 0 && <div className="well flex flex-wrap items-center gap-1.5 p-3 text-xs text-mute"><span className="mr-1">Rules used:</span>{result.usedRules.map(r => <code key={r} className="rounded-sm border border-hair bg-elev/40 px-1.5 py-0.5 text-[11px] text-ink">{r}</code>)}</div>}{result.warnings.map(w => <div key={w} className="rounded-md border border-warn/25 bg-warn/[0.07] p-3 text-xs text-warn">{w}</div>)}</div> : (
         <Suspense fallback={<Card><ChartSkeleton h={300} /></Card>}><BacktestResults result={result} kept={kept} /></Suspense>
       )}
       </div>

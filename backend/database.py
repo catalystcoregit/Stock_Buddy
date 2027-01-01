@@ -26,6 +26,8 @@ STRATEGY_COLUMNS = ("id", "user_id", "name", "description", "category", "pdf_pat
                     "status", "extraction_error", "extraction_model", "created_at", "updated_at")
 RULE_COLUMNS = ("rule_type", "metric", "period", "operator", "value", "value_unit", "compare_metric", "compare_period", "original_text",
                 "source_page", "confidence", "ambiguous", "ambiguity_note", "user_acknowledged")
+PDF_COLUMNS = ("id", "user_id", "title", "category", "description", "filename", "pdf_path", "pdf_size_bytes", "page_count", "page_texts", "compiled", "created_at", "updated_at")
+PDF_LIST = [c for c in PDF_COLUMNS if c != "page_texts"]  # the full text is only read when a PDF is compiled
 BUCKET = "strategy-pdfs"
 
 
@@ -35,6 +37,11 @@ def now() -> str:
 
 def safe_name(filename: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", filename)[-100:].lstrip(".") or "strategy.pdf"
+
+
+def source_name(name: Optional[str], params: Row) -> Optional[str]:
+    """What was tested. A PDF with several strategies also names the one that was run."""
+    return f"{name}: {params['pdfStrategy']}" if name and params.get("pdfStrategy") else name
 
 
 def rule_row(rule: Rule, position: int, confirmed: bool) -> Row:
@@ -53,7 +60,12 @@ class Repository(Protocol):
     def put_file(self, path: str, data: bytes, mime: str) -> None: ...
     def get_file(self, path: str) -> bytes: ...
     def delete_file(self, path: str) -> None: ...
-    def save_backtest(self, strategy_id: str, stock: Row, params: Row, result: Row) -> str: ...
+    def list_pdfs(self) -> list[Row]: ...
+    def get_pdf(self, pid: str) -> Optional[Row]: ...
+    def create_pdf(self, row: Row) -> Row: ...
+    def update_pdf(self, pid: str, patch: Row) -> Optional[Row]: ...
+    def delete_pdf(self, pid: str) -> None: ...
+    def save_backtest(self, source: Row, stock: Row, params: Row, result: Row) -> str: ...
     def list_backtests(self) -> list[Row]: ...
     def get_backtest(self, job_id: str) -> Optional[Row]: ...
 
@@ -81,10 +93,20 @@ class SqliteRepository:
                         create table if not exists extracted_rules (
                           id text primary key, strategy_id text not null references strategies(id) on delete cascade, position integer not null, data text not null);
                         create index if not exists rules_strategy on extracted_rules(strategy_id, position);
-                        create table if not exists backtests (
-                          id text primary key, strategy_id text not null references strategies(id) on delete cascade, symbol text not null, exchange text not null,
-                          params text not null, result text not null, created_at text not null);
+                        create table if not exists saved_pdfs (
+                          id text primary key, user_id text not null, title text not null, category text not null, description text not null default '', filename text not null,
+                          pdf_path text, pdf_size_bytes integer, page_count integer, page_texts text not null default '[]', compiled text, created_at text not null, updated_at text not null);
                     """)
+                    table = """create table if not exists backtests (
+                          id text primary key, strategy_id text references strategies(id) on delete cascade, symbol text not null, exchange text not null,
+                          params text not null, result text not null, created_at text not null, pdf_id text references saved_pdfs(id) on delete cascade)"""
+                    db.execute(table)
+                    if "pdf_id" not in {c["name"] for c in db.execute("pragma table_info(backtests)")}:  # a database from before Saved PDFs
+                        db.execute("begin")
+                        db.execute("alter table backtests rename to backtests_old")
+                        db.execute(table)
+                        db.execute("insert into backtests select *, null from backtests_old")
+                        db.execute("drop table backtests_old")
                 self._ready.add(str(self.path))
 
     @contextmanager
@@ -158,28 +180,65 @@ class SqliteRepository:
                 return  # a duplicate still uses it
         self._file(path).unlink(missing_ok=True)
 
-    def save_backtest(self, strategy_id: str, stock: Row, params: Row, result: Row) -> str:
+    @staticmethod
+    def _pdf(r: sqlite3.Row) -> Row:
+        row = dict(r)
+        return {**row, **{k: json.loads(row[k]) if row[k] else None for k in ("page_texts", "compiled") if k in row}}
+
+    def list_pdfs(self) -> list[Row]:
+        with self._db() as db:
+            return [self._pdf(r) for r in db.execute(f"select {','.join(PDF_LIST)} from saved_pdfs order by created_at desc").fetchall()]
+
+    def get_pdf(self, pid: str) -> Optional[Row]:
+        with self._db() as db:
+            r = db.execute("select * from saved_pdfs where id = ?", (pid,)).fetchone()
+        return self._pdf(r) if r else None
+
+    @staticmethod
+    def _pdf_values(row: Row) -> Row:
+        return {k: json.dumps(v) if k in ("page_texts", "compiled") and v is not None else v for k, v in row.items() if k in PDF_COLUMNS}
+
+    def create_pdf(self, row: Row) -> Row:
+        full = self._pdf_values({"id": str(uuid.uuid4()), "user_id": self.user_id, "created_at": now(), "updated_at": now(), **row})
+        with self._db() as db:
+            db.execute(f"insert into saved_pdfs ({','.join(full)}) values ({','.join('?' * len(full))})", list(full.values()))
+        return self.get_pdf(full["id"]) or full
+
+    def update_pdf(self, pid: str, patch: Row) -> Optional[Row]:
+        patch = self._pdf_values({**patch, "updated_at": now()})
+        with self._db() as db:
+            db.execute(f"update saved_pdfs set {', '.join(f'{k} = ?' for k in patch)} where id = ?", [*patch.values(), pid])
+        return self.get_pdf(pid)
+
+    def delete_pdf(self, pid: str) -> None:
+        with self._db() as db:
+            db.execute("delete from saved_pdfs where id = ?", (pid,))
+
+    def save_backtest(self, source: Row, stock: Row, params: Row, result: Row) -> str:
         job = str(uuid.uuid4())
         with self._db() as db:
-            db.execute("insert into backtests values (?,?,?,?,?,?,?)", (job, strategy_id, stock["symbol"], stock["exchange"], json.dumps(params), json.dumps(result), now()))
+            db.execute("insert into backtests (id, strategy_id, pdf_id, symbol, exchange, params, result, created_at) values (?,?,?,?,?,?,?,?)",
+                       (job, source.get("strategy_id"), source.get("pdf_id"), stock["symbol"], stock["exchange"], json.dumps(params), json.dumps(result), now()))
         return job
+
+    _HISTORY = """select b.*, coalesce(s.name, p.title) as source_name from backtests b
+                  left join strategies s on s.id = b.strategy_id left join saved_pdfs p on p.id = b.pdf_id"""
 
     def list_backtests(self) -> list[Row]:
         with self._db() as db:
-            rows = db.execute("""select b.*, s.name as strategy_name from backtests b join strategies s on s.id = b.strategy_id
-                                 order by b.created_at desc limit 50""").fetchall()
+            rows = db.execute(f"{self._HISTORY} order by b.created_at desc limit 50").fetchall()
         return [self._backtest(r, full=False) for r in rows]
 
     def get_backtest(self, job_id: str) -> Optional[Row]:
         with self._db() as db:
-            r = db.execute("select b.*, s.name as strategy_name from backtests b join strategies s on s.id = b.strategy_id where b.id = ?", (job_id,)).fetchone()
+            r = db.execute(f"{self._HISTORY} where b.id = ?", (job_id,)).fetchone()
         return self._backtest(r, full=True) if r else None
 
     @staticmethod
     def _backtest(r: sqlite3.Row, full: bool) -> Row:
         result = json.loads(r["result"])
-        head = {"id": r["id"], "strategyId": r["strategy_id"], "strategyName": r["strategy_name"], "symbol": r["symbol"], "exchange": r["exchange"],
-                "params": json.loads(r["params"]), "metrics": result["metrics"], "ml": result.get("ml"), "createdAt": r["created_at"]}
+        head = {"id": r["id"], "strategyId": r["strategy_id"], "pdfId": r["pdf_id"], "strategyName": source_name(r["source_name"], json.loads(r["params"])), "symbol": r["symbol"],
+                "exchange": r["exchange"], "params": json.loads(r["params"]), "metrics": result["metrics"], "ml": result.get("ml"), "createdAt": r["created_at"]}
         return {**head, **({"trades": result["trades"], "equity": result["equity"]} if full else {})}
 
 
@@ -288,10 +347,25 @@ class SupabaseRepository:
             rows = self._rest("POST", "stocks", body={k: stock.get(k) for k in ("symbol", "exchange", "name", "currency")}, service=True)
         return rows[0]["id"]
 
-    def save_backtest(self, strategy_id: str, stock: Row, params: Row, result: Row) -> str:
+    def list_pdfs(self) -> list[Row]:
+        return self._rest("GET", "saved_pdfs", {"select": ",".join(PDF_LIST), "order": "created_at.desc"})
+
+    def get_pdf(self, pid: str) -> Optional[Row]:
+        return next(iter(self._rest("GET", "saved_pdfs", {"select": "*", "id": f"eq.{pid}"})), None)
+
+    def create_pdf(self, row: Row) -> Row:
+        return self._rest("POST", "saved_pdfs", body={"user_id": self.user_id, **row})[0]
+
+    def update_pdf(self, pid: str, patch: Row) -> Optional[Row]:
+        return next(iter(self._rest("PATCH", "saved_pdfs", {"id": f"eq.{pid}"}, patch)), None)
+
+    def delete_pdf(self, pid: str) -> None:
+        self._rest("DELETE", "saved_pdfs", {"id": f"eq.{pid}"})
+
+    def save_backtest(self, source: Row, stock: Row, params: Row, result: Row) -> str:
         m, owner = result["metrics"], {"user_id": self.user_id}
         job = self._rest("POST", "backtest_jobs", body={
-            **owner, "strategy_id": strategy_id, "stock_id": self._stock_id(stock), "start_date": params["start"], "end_date": params["end"], "params": params,
+            **owner, **source, "stock_id": self._stock_id(stock), "start_date": params["start"], "end_date": params["end"], "params": params,
             "status": "RUNNING", "data_source": result["data"]["source"], "data_fetched_at": result["data"]["fetchedAt"],
         })[0]["id"]
         if result["trades"]:
@@ -310,13 +384,14 @@ class SupabaseRepository:
         return job
 
     def _backtests(self, extra: dict[str, str], full: bool) -> list[Row]:
-        select = "id,strategy_id,params,created_at,stocks(symbol,exchange),strategies(name),backtest_results(metrics)" + (",backtest_trades(*)" if full else "")
+        select = "id,strategy_id,pdf_id,params,created_at,stocks(symbol,exchange),strategies(name),saved_pdfs(title),backtest_results(metrics)" + (",backtest_trades(*)" if full else "")
         out = []
         for j in self._rest("GET", "backtest_jobs", {"select": select, "status": "eq.COMPLETED", **extra}):
             found = j.get("backtest_results") or {}
             stored = dict((found[0] if isinstance(found, list) else found).get("metrics") or {})
             ml, equity, _ = stored.pop("ml", None), stored.pop("equity", []), stored.pop("warnings", None)
-            row = {"id": j["id"], "strategyId": j["strategy_id"], "strategyName": (j.get("strategies") or {}).get("name"), "symbol": (j.get("stocks") or {}).get("symbol"),
+            row = {"id": j["id"], "strategyId": j["strategy_id"], "pdfId": j.get("pdf_id"),
+                   "strategyName": source_name((j.get("strategies") or {}).get("name") or (j.get("saved_pdfs") or {}).get("title"), j["params"]), "symbol": (j.get("stocks") or {}).get("symbol"),
                    "exchange": (j.get("stocks") or {}).get("exchange"), "params": j["params"], "metrics": stored, "ml": ml, "createdAt": j["created_at"]}
             if full:
                 trades = sorted(j.get("backtest_trades") or [], key=lambda t: t["trade_no"])

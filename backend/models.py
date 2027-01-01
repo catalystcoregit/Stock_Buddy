@@ -112,10 +112,21 @@ class StrategyPatch(BaseModel):
     category: Optional[Category] = None
 
 
+class PdfPatch(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    title: Annotated[Optional[str], Clean] = Field(default=None, min_length=1, max_length=160)
+    description: Annotated[Optional[str], Clean] = Field(default=None, max_length=2000)
+    category: Optional[Category] = None
+
+
 class BacktestRequest(BaseModel):
     model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
-    strategy_id: str
+    #: What is tested: a confirmed strategy, or a saved PDF. Exactly one of the two.
+    strategy_id: Optional[str] = Field(default=None, max_length=64)
+    pdf_id: Optional[str] = Field(default=None, max_length=64)
+    #: Which strategy of the saved PDF, counted from 0. None means the first one that can be tested.
+    pdf_strategy: Optional[int] = Field(default=None, ge=0, le=50)
     symbol: str = Field(pattern=r"^[A-Za-z0-9.&_-]{1,30}$")
     exchange: str = Field(default="NSE", pattern=r"^[A-Za-z0-9 ._-]{1,30}$")
     start: date
@@ -132,7 +143,9 @@ class BacktestRequest(BaseModel):
     ambiguous_bar: Optional[Literal["stop", "target"]] = None
 
     @model_validator(mode="after")
-    def _dates(self) -> "BacktestRequest":
+    def _check(self) -> "BacktestRequest":
+        if bool(self.strategy_id) == bool(self.pdf_id):
+            raise ValueError("Choose either a strategy or a saved PDF.")
         if self.start >= self.end:
             raise ValueError("Start date must be before the end date.")
         if self.start.year < 1980:

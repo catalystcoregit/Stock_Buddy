@@ -1,12 +1,13 @@
 import { memo, useCallback, useDeferredValue, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { AlertTriangle, Copy, Edit3, Eye, FileText, FolderKanban, LayoutGrid, List, Loader2, MoreHorizontal, Pencil, Play, Plus, RotateCw, Search, ShieldCheck, Trash2 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { api, ApiError, type LiveStrategy, type ServerRule } from '../lib/api'
 import { blankRule, needsReview } from '../lib/rules'
-import { Badge, Card, CardSkeleton, Dropdown, EmptyState, ErrorState, Field, MenuItem, PageHeader, Select } from '../components/ui/primitives'
+import { Badge, Card, CardSkeleton, Dropdown, EmptyState, ErrorState, Field, MenuItem, PageHeader, Select, Tabs } from '../components/ui/primitives'
 import { ConfirmDialog, Drawer, Modal } from '../components/ui/overlays'
+import { SavedPdfs } from '../components/SavedPdfs'
 import { CATEGORIES, RuleCard, RuleEditor } from './UploadStrategy'
 import { cn, fmtDate } from '../lib/utils'
 
@@ -70,8 +71,12 @@ const StrategyRow = memo(function StrategyRow({ s, act }: { s: LiveStrategy; act
 })
 
 export default function MyStrategies() {
-  const { liveStrategies, liveLoading, liveError, refreshLive, toast, setLiveStrategyId } = useApp()
+  const { savedPdfs, pdfsLoading, liveStrategies, liveLoading, liveError, refreshLive, toast, setLiveStrategyId } = useApp()
   const nav = useNavigate()
+  const [params, setParams] = useSearchParams()
+  // Without a choice in the address, open on the side that has something in it. Saved PDFs come first.
+  const asked = params.get('tab')
+  const tab = asked === 'extracted' || (!asked && !pdfsLoading && !savedPdfs.length && liveStrategies.length > 0) ? 'Extracted Strategies' : 'Saved PDFs'
   const [q, setQ] = useState(''); const [cat, setCat] = useState('All categories'); const [stat, setStat] = useState('All statuses'); const [sort, setSort] = useState('Newest modified')
   const [view, setView] = useState<'Grid' | 'List'>('Grid')
   const [viewing, setViewing] = useState<(LiveStrategy & { extracted_rules: ServerRule[] }) | null>(null)
@@ -132,7 +137,9 @@ export default function MyStrategies() {
 
   return (
     <div>
-      <PageHeader eyebrow="Module 02 / Strategy library" title="My Strategies" sub="Strategies extracted from your PDFs. Only confirmed strategies can be used for analysis and backtests." actions={<Link to="/upload" className="btn-primary w-full sm:w-auto"><Plus size={16} />New Strategy</Link>} />
+      <PageHeader eyebrow="Module 02 / Strategy library" title="My Strategies" sub="Your saved PDFs, ready to backtest as they are, and the strategies you extracted and reviewed." actions={<Link to="/upload" className="btn-primary w-full sm:w-auto"><Plus size={16} />Upload PDF</Link>} />
+      <div className="mb-5"><Tabs tabs={['Saved PDFs', 'Extracted Strategies'] as const} value={tab} onChange={t => setParams({ tab: t === 'Saved PDFs' ? 'pdfs' : 'extracted' }, { replace: true })} /></div>
+      {tab === 'Saved PDFs' ? <SavedPdfs /> : (<>
       <Card pad={false} className="mb-5 overflow-hidden">
         <div className="toolbar md:divide-x md:divide-hair">
           <div className="relative w-full border-b border-hair lg:w-auto lg:min-w-[180px] lg:flex-1 lg:border-b-0"><Search size={15} className="absolute left-4 top-1/2 -translate-y-1/2 text-mute" /><input className="input !pl-10" placeholder="Search strategies or PDF names" value={q} onChange={e => setQ(e.target.value)} aria-label="Search strategies" /></div>
@@ -146,7 +153,7 @@ export default function MyStrategies() {
 
       {liveLoading && !liveStrategies.length ? <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{[0, 1, 2].map(i => <CardSkeleton key={i} />)}</div>
         : liveError ? <ErrorState title="Could not load strategies" body={liveError} onRetry={refreshLive} />
-        : list.length === 0 ? <EmptyState icon={<FolderKanban size={26} />} title={liveStrategies.length ? 'No strategies match' : 'No strategies yet'} body={liveStrategies.length ? 'Try a different search or filter.' : 'Upload a PDF of your trading rules to create your first strategy.'} action={<Link to="/upload" className="btn-primary">Upload PDF</Link>} />
+        : list.length === 0 ? <EmptyState icon={<FolderKanban size={26} />} title={liveStrategies.length ? 'No strategies match' : 'No strategies yet'} body={liveStrategies.length ? 'Try a different search or filter.' : 'Upload a PDF, then choose Extract Rules to create your first strategy. This step is optional.'} action={<Link to="/upload" className="btn-primary">Upload PDF</Link>} />
         : view === 'Grid' ? (
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {list.map((s, i) => <StrategyCard key={s.id} s={s} index={i} act={act} />)}
@@ -159,6 +166,7 @@ export default function MyStrategies() {
             </table>
           </Card>
         )}
+      </>)}
 
       <Drawer open={!!viewing} onClose={() => setViewing(null)} width="max-w-xl" title={viewing?.name ?? ''} subtitle={viewing && <span>{viewing.pdf_filename} · {viewing.extracted_rules.length} rules</span>}>
         {viewing && (

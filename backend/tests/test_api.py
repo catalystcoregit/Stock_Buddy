@@ -262,11 +262,13 @@ def test_supabase_rows_match_the_real_schema(supa):
     """Every column that is written exists in the project's migration."""
     client, fake = supa
     client.post("/api/backtests", json=body(confirmed(client)))
-    sql = (DEMO.parents[1] / "supabase/migrations/0001_init.sql").read_text("utf-8")
-    for table in ("strategies", "extracted_rules", "stocks", "backtest_jobs", "backtest_trades", "backtest_results"):
+    client.post("/api/backtest/run", json=pdf_body(save_pdf(client)["id"]))
+    folder = DEMO.parents[1] / "supabase/migrations"
+    sql = (folder / "0001_init.sql").read_text("utf-8") + (folder / "20270102000000_saved_pdfs.sql").read_text("utf-8").replace("if not exists ", "")
+    for table in ("saved_pdfs", "strategies", "extracted_rules", "stocks", "backtest_jobs", "backtest_trades", "backtest_results"):
         ddl = re.search(rf"create table public\.{table} \((.*?)\n\);", sql, re.S).group(1)
         columns = set(re.findall(r"^\s{2}(\w+)\s", ddl, re.M))
-        assert fake.tables[table] and set().union(*fake.tables[table]) - columns <= ({"created_at", "updated_at", "id"}), table
+        assert fake.tables[table] and set().union(*fake.tables[table]) - columns <= ({"created_at", "updated_at", "id"} | ({"pdf_id"} if table == "backtest_jobs" else set())), table
 
 
 # ---------------------------------------------------------------- security
@@ -330,10 +332,10 @@ def test_every_data_endpoint_needs_a_sign_in(tmp_path, monkeypatch):
         if path in public:
             continue
         for method in methods:
-            url = path.replace("{sid}", sid).replace("{job_id}", sid).replace("{symbol}", "TCS")
+            url = path.replace("{sid}", sid).replace("{job_id}", sid).replace("{pid}", sid).replace("{symbol}", "TCS")
             assert c.request(method, url, **({"data": {"name": "x"}} if url == "/api/strategies" and method == "post" else {"json": {"rules": [], "strategyId": sid, "symbol": "TCS", "start": "2024-01-01", "end": "2024-02-01"}} if method in ("put", "patch", "post") else {})).status_code == 401, (method, path)
             checked += 1
-    assert checked >= 14
+    assert checked >= 21
 
 
 def test_hosted_site_without_supabase_refuses_instead_of_sharing_local_data(client, monkeypatch):
@@ -420,3 +422,148 @@ def test_confirm_batch_writes_every_strategy_to_supabase(tmp_path, monkeypatch):
     assert res.status_code == 200 and len(res.json()["confirmed"]) == 5 and res.json()["failed"] == []
     assert {s["status"] for s in strategies.values()} == {"confirmed"}
     assert len(rules) == 5 and all(r["confirmed"] and r["user_id"] == "u1" for r in rules.values())
+
+
+# ---------------------------------------------------------------- saved PDFs and direct backtests
+def save_pdf(client, **data):
+    answer = client.post("/api/pdfs/upload", files={"file": ("my_demo.pdf", PDF)}, data=data)
+    assert answer.status_code == 201, answer.text
+    return answer.json()
+
+
+def pdf_body(pid, **kw):
+    return {**{k: v for k, v in body("x", **kw).items() if k != "strategyId"}, "pdfId": pid}
+
+
+def count_reads(monkeypatch, found=None):
+    """Counts how often the AI is asked. `found` replaces its answer."""
+    calls = []
+
+    def read(pages, s):
+        calls.append(pages)
+        return (found, []) if found else main_extract(pages, s)
+    monkeypatch.setattr(main, "extract_strategies", read)
+    return calls
+
+
+def simple(**kw):
+    return Rule(**{"rule_type": "entry", "metric": "rsi", "period": 14, "operator": "<", "value": 45, "original_text": "RSI is low", "confidence": 0.9, **kw})
+
+
+def test_a_pdf_is_saved_listed_renamed_and_deleted_without_any_extraction(client, monkeypatch, settings):
+    calls = count_reads(monkeypatch)
+    saved = save_pdf(client)
+    assert (saved["filename"], saved["title"], saved["page_count"], saved["strategies"]) == ("my_demo.pdf", "my demo", 1, None) and saved["id"] and saved["created_at"]
+    assert saved["validation"]["ok"] and "page_texts" not in saved
+    [stored] = [p for p in (settings.data_dir / "files").rglob("*.pdf")]
+    assert stored.read_bytes() == PDF
+    assert [p["id"] for p in client.get("/api/pdfs").json()["pdfs"]] == [saved["id"]]
+    assert client.get("/api/strategies").json()["strategies"] == []  # it is not an extracted strategy
+    assert client.patch(f"/api/pdfs/{saved['id']}", json={"title": "Renamed", "category": "Momentum"}).json()["title"] == "Renamed"
+    assert client.delete(f"/api/pdfs/{saved['id']}").json() == {"ok": True}
+    assert client.get("/api/pdfs").json()["pdfs"] == [] and not stored.exists() and calls == []
+    assert client.delete(f"/api/pdfs/{saved['id']}").status_code == 404 and client.delete("/api/pdfs/nope").status_code == 400
+
+
+def test_bad_files_are_not_saved_as_pdfs(client):
+    answer = client.post("/api/pdfs/upload", files={"file": ("fake.pdf", b"MZ renamed program, not a pdf")})
+    error = answer.json()["error"]
+    assert answer.status_code == 400 and error["code"] == "NOT_A_PDF" and error["details"]["validation"]["ok"] is False
+    assert client.post("/api/pdfs/upload").status_code == 400 and client.get("/api/pdfs").json()["pdfs"] == []
+
+
+def test_direct_backtest_matches_the_reviewed_one_and_asks_the_ai_once(client, monkeypatch):
+    calls = count_reads(monkeypatch)
+    pid = save_pdf(client, title="Direct")["id"]
+    # the form still holds its defaults; the document's own values win
+    first = client.post("/api/backtest/run", json=pdf_body(pid, targetPct=8, stopPct=5, maxHoldDays=30, ambiguousBar="target")).json()
+    assert {k: first["params"][k] for k in ("targetPct", "stopPct", "maxHoldDays", "exitBasis", "ambiguousBar")} == {"targetPct": 6, "stopPct": 4, "maxHoldDays": 10, "exitBasis": "close", "ambiguousBar": "stop"}
+    assert first["trades"] and first["jobId"] and first["source"] == "pdf" and first["strategy"] == {"id": pid, "name": "Direct"}
+    again = client.post("/api/backtests", json=pdf_body(pid)).json()
+    assert again["trades"] == first["trades"] and len(calls) == 1
+    reviewed = client.post("/api/backtests", json=body(confirmed(client))).json()
+    assert reviewed["trades"] == first["trades"] and reviewed["metrics"] == first["metrics"]
+    [_, _, h] = client.get("/api/backtests").json()["backtests"]
+    assert (h["pdfId"], h["strategyId"], h["strategyName"]) == (pid, None, "Direct")
+    assert client.get(f"/api/backtests/{first['jobId']}").json()["backtest"]["trades"] == first["trades"]
+    [listed] = client.get("/api/pdfs").json()["pdfs"]
+    assert listed["strategies"][0]["params"]["targetPct"] == 6 and listed["strategies"][0]["testable"]
+    client.delete(f"/api/pdfs/{pid}")
+    assert len(client.get("/api/backtests").json()["backtests"]) == 1
+
+
+def test_a_pdf_with_several_strategies_runs_one_of_them(client, monkeypatch):
+    stops = [simple(rule_type="stop_loss", metric="stop_loss_pct", period=None, operator=">=", value=3)]
+    found = [Strategy("No entry", stops), Strategy("Alpha", normalize_all([simple(), *stops])), Strategy("Beta", normalize_all([simple(value=60), *stops]))]
+    calls = count_reads(monkeypatch, found)
+    pid = save_pdf(client, title="Set")["id"]
+    assert [(s["name"], s["testable"]) for s in client.post(f"/api/pdfs/{pid}/prepare").json()["strategies"]] == [("No entry", False), ("Alpha", True), ("Beta", True)]
+    run = lambda **kw: client.post("/api/backtest/run", json=pdf_body(pid, targetPct=7, **kw)).json()  # noqa: E731
+    alpha, beta = run(), run(pdfStrategy=2)
+    assert alpha["strategy"]["name"] == "Set: Alpha" and beta["strategy"]["name"] == "Set: Beta" and len(calls) == 1
+    assert alpha["params"]["targetPct"] == 7 and any("does not state a percentage for the target (7%)" in w for w in alpha["warnings"]) and any("holds 3 strategies" in w for w in alpha["warnings"])
+    assert {h["strategyName"] for h in client.get("/api/backtests").json()["backtests"]} == {"Set: Alpha", "Set: Beta"}
+    assert run(pdfStrategy=0)["error"]["code"] == "NOT_TESTABLE" and run(pdfStrategy=3)["error"]["code"] == "BAD_STRATEGY"
+
+
+def test_direct_backtest_says_what_it_guessed_and_what_it_left_out(client, monkeypatch):
+    rules = normalize_all([
+        simple(ambiguous=True, ambiguity_note="Low is not defined."), simple(metric="sma", period=None, operator=">", value=10, original_text="above a long average"),
+        simple(metric="unsupported", period=None, value=None, original_text="within the prior 5 sessions"), simple(rule_type="stop_loss", metric="stop_loss_pct", period=None, operator=">=", value=250, original_text="stop 250"),
+    ])
+    count_reads(monkeypatch, [Strategy("", rules)])
+    out = client.post("/api/backtest/run", json=pdf_body(save_pdf(client)["id"], targetPct=5, stopPct=3)).json()
+    assert out["trades"] and out["usedRules"] == ["Entry: RSI(14) < 45"] and out["skippedRules"] == ["above a long average", "within the prior 5 sessions"]
+    text = " ".join(out["warnings"])
+    assert "1 rule(s) in this PDF were unclear" in text and "Low is not defined." in text and "2 rule(s) could not be tested" in text and "stop-loss (3%)" in text
+    assert out["params"]["stopPct"] == 3
+
+
+def test_a_pdf_without_rules_is_kept_but_not_backtested(client, monkeypatch):
+    calls = count_reads(monkeypatch, [Strategy("", [])])
+    pid = save_pdf(client)["id"]
+    for _ in range(2):
+        assert client.post("/api/backtest/run", json=pdf_body(pid)).json()["error"]["code"] == "NO_RULES"
+    assert len(calls) == 2 and client.get("/api/pdfs").json()["pdfs"][0]["strategies"] is None
+
+
+def test_a_backtest_needs_exactly_one_source(client):
+    sid = "00000000-0000-4000-8000-000000000000"
+    for bad in ({**body(sid), "pdfId": sid}, {k: v for k, v in body(sid).items() if k != "strategyId"}):
+        assert client.post("/api/backtest/run", json=bad).json()["error"]["code"] == "VALIDATION"
+    assert client.post("/api/backtest/run", json=pdf_body(sid)).status_code == 404
+
+
+def test_optional_extraction_of_a_saved_pdf_goes_to_my_strategies(client):
+    pdf = save_pdf(client, title="Later", category="Momentum")
+    s = client.post(f"/api/pdfs/{pdf['id']}/strategy").json()["strategy"]
+    assert (s["name"], s["category"], s["pdf_filename"]) == ("Later", "Momentum", "my_demo.pdf")
+    client.delete(f"/api/pdfs/{pdf['id']}")  # the strategy has its own copy of the file
+    rules = client.post(f"/api/strategies/{s['id']}/extract").json()["rules"]
+    assert client.put(f"/api/strategies/{s['id']}/rules", json={"rules": rules, "confirm": True}).status_code == 200
+    assert client.post("/api/backtest/run", json=body(s["id"])).json()["trades"]
+
+
+def test_saved_pdfs_on_supabase_act_as_the_user(supa, monkeypatch):
+    client, fake = supa
+    calls = count_reads(monkeypatch)
+    pid = save_pdf(client)["id"]
+    assert list(fake.files) == [f"u1/{pid}/my_demo.pdf"] and fake.tables["saved_pdfs"][0]["user_id"] == "u1"
+    for _ in range(2):
+        assert client.post("/api/backtest/run", json=pdf_body(pid)).json()["jobId"]
+    assert len(calls) == 1 and all(j["pdf_id"] == pid and "strategy_id" not in j for j in fake.tables["backtest_jobs"])
+    assert {(m, p) for m, p, service in fake.log if service} <= {("POST", "/rest/v1/stocks")}
+    client.delete(f"/api/pdfs/{pid}")
+    assert fake.files == {} and fake.tables["saved_pdfs"] == []
+
+
+def test_an_older_local_database_keeps_its_backtests(tmp_path):
+    import sqlite3
+    with sqlite3.connect(tmp_path / "quantora.db") as db:
+        db.executescript("""create table strategies (id text primary key, user_id text not null, name text not null, description text not null default '', category text not null,
+              pdf_path text, pdf_filename text, pdf_size_bytes integer, page_count integer, status text not null, extraction_error text, extraction_model text, created_at text not null, updated_at text not null);
+            create table backtests (id text primary key, strategy_id text not null references strategies(id) on delete cascade, symbol text not null, exchange text not null, params text not null, result text not null, created_at text not null);
+            insert into strategies values ('s','local','Old','','Hybrid',null,null,null,null,'confirmed',null,null,'1','1');
+            insert into backtests values ('b','s','TCS','NSE','{}','{"metrics":{}}','1');""")
+    repo = database.SqliteRepository(tmp_path)
+    assert [(h["id"], h["strategyId"], h["pdfId"], h["strategyName"]) for h in repo.list_backtests()] == [("b", "s", None, "Old")]

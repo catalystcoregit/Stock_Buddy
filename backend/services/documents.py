@@ -136,7 +136,7 @@ def validation_report(doc: ParsedDocument) -> dict[str, Any]:
                   "fail" if code == "TOO_MANY_PAGES" else "pass" if doc.page_count else "warn"),
             check("text", "Selectable text", f"{doc.text_chars:,} characters" if has_text else "None found",
                   "fail" if not has_text else "warn" if doc.warnings else "pass"),
-            check("status", "Status", "Ready to extract" if doc.problem is None else "Cannot be used", "pass" if doc.problem is None else "fail"),
+            check("status", "Status", "Ready to use" if doc.problem is None else "Cannot be used", "pass" if doc.problem is None else "fail"),
         ],
     }
 

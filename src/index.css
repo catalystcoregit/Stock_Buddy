@@ -180,7 +180,7 @@ input[type='date'] { color-scheme: inherit; }
 input[type='number'] { appearance: textfield; -moz-appearance: textfield; }
 input[type='number']::-webkit-inner-spin-button, input[type='number']::-webkit-outer-spin-button { appearance: none; margin: 0; }
 input[type='range'], input[type='checkbox'] { accent-color: rgb(var(--accent)); }
-select option { background: rgb(var(--panel)); color: rgb(var(--ink)); }
+select option, select optgroup { background: rgb(var(--panel)); color: rgb(var(--ink)); }
 
 /* ---------- Hero ---------- */
 .hero { background: radial-gradient(circle at 75% 30%, var(--hero), transparent 60%), rgb(var(--bg) / 0.6); }
