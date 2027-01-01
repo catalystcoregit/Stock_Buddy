@@ -11,7 +11,7 @@ import { api, type Health } from '../lib/api'
 import { useSymbolSearch } from '../components/StockPicker'
 import { Dropdown, MenuItem } from '../components/ui/primitives'
 import { ToastHost } from '../components/ui/overlays'
-import { cn, pct } from '../lib/utils'
+import { cn, pct, RUN_BACKTEST } from '../lib/utils'
 
 export const nav = [
   { to: '/upload', label: 'Upload Strategy', icon: Upload },
@@ -175,7 +175,7 @@ function CommandBar() {
             <MenuItem icon={<LogOut size={15} />} danger onClick={() => { close(); auth.signOut() }}>Sign out</MenuItem>
           </>)}
         </Dropdown>
-        <Link to="/backtest" className="btn-primary whitespace-nowrap"><Play size={14} className="hidden xl:block" />Run Backtest</Link>
+        <Link to="/backtest" onClick={e => { if (pathname === '/backtest') { e.preventDefault(); window.dispatchEvent(new Event(RUN_BACKTEST)) } }} className="btn-primary whitespace-nowrap"><Play size={14} className="hidden xl:block" />Run Backtest</Link>
       </div>
     </div>
   )
