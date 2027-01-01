@@ -148,6 +148,8 @@ class BacktestRequest(BaseModel):
     commission_pct: float = Field(default=0.1, ge=0, le=5)
     slippage_pct: float = Field(default=0.05, ge=0, le=5)
     ambiguous_bar: Optional[Literal["stop", "target"]] = None
+    #: True when the user edited the document's exits: target_pct, stop_pct and ambiguous_bar then win over what a saved PDF states.
+    use_custom_overrides: bool = False
 
     @model_validator(mode="after")
     def _check(self) -> "BacktestRequest":

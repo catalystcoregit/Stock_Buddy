@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { CalendarRange, Crosshair, Loader2, Play, SlidersHorizontal } from 'lucide-react'
+import { CalendarRange, Crosshair, Loader2, Play, RotateCcw, SlidersHorizontal } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { api, ApiError, type BacktestResult, type ConfirmedStrategy, type SavedPdf } from '../lib/api'
 import { StockPicker } from '../components/StockPicker'
@@ -8,6 +8,7 @@ import type { Kept } from '../components/BacktestResults'
 import { DateRangeSelector, PeriodChip, presets, type Range } from '../components/DateRange'
 import { Card, CardHeader, ChartSkeleton, Badge, EmptyState, NumberField, PageHeader, Select, CardSkeleton } from '../components/ui/primitives'
 import { holdingWindow, presetDays, RISK_LEVELS, sizePosition, TRADING_STYLES, type Sizing, type TradingStyle } from '../lib/risk'
+import { documentExits, isCustomized } from '../lib/tuning'
 import { cn, inr, RUN_BACKTEST } from '../lib/utils'
 
 /** The charts are a separate download. It starts as soon as this page opens, so it is ready before the first result. */
@@ -15,10 +16,13 @@ const loadResults = () => import('../components/BacktestResults')
 const BacktestResults = lazy(loadResults)
 
 /** One of the three configuration columns. */
-function Bay({ title, icon, children, className }: { title: string; icon: ReactNode; children: ReactNode; className?: string }) {
+function Bay({ title, icon, right, children, className }: { title: string; icon: ReactNode; right?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <section className={cn('rounded-lg border border-hair bg-ink/[0.012] p-4', className)}>
-      <h4 className="eyebrow mb-4 flex items-center gap-2 border-b border-hair pb-3 [&_svg]:text-brand">{icon}{title}</h4>
+      <div className="mb-4 border-b border-hair pb-3">
+        <h4 className="eyebrow flex items-center gap-2 [&_svg]:text-brand">{icon}{title}</h4>
+        {right}
+      </div>
       {children}
     </section>
   )
@@ -66,7 +70,25 @@ export default function Backtesting() {
   // A PDF can hold several strategies. The first one that can be tested is chosen until the user picks another.
   const [part, setPart] = useState({ pdf: '', index: 0 })
   const partOf = (p: SavedPdf) => (part.pdf === p.id ? part.index : Math.max(0, p.strategies?.findIndex(s => s.testable) ?? 0))
-  const [reading, setReading] = useState(false)
+  // A PDF is read once, when it is selected, so its own values can be shown before the first run. A run that starts meanwhile waits for the same reading.
+  const reads = useRef(new Map<string, Promise<SavedPdf>>()), tried = useRef(new Set<string>())
+  const [readingIds, setReadingIds] = useState<string[]>([]); const [readError, setReadError] = useState({ pdf: '', text: '' })
+  const reading = !!pdf && readingIds.includes(pdf.id)
+  const readPdf = (id: string) => {
+    const open = reads.current.get(id)
+    if (open) return open
+    setReadingIds(x => [...x, id]); setReadError({ pdf: '', text: '' })
+    const p = api.preparePdf(id).then(r => { putPdf(r); return r })
+      .catch(e => { setReadError({ pdf: id, text: (e as Error).message }); throw e }).finally(() => { reads.current.delete(id); setReadingIds(x => x.filter(y => y !== id)) })
+    reads.current.set(id, p)
+    return p
+  }
+  const unread = pdf && !pdf.strategies ? pdf.id : ''
+  useEffect(() => {
+    if (!unread || tried.current.has(unread)) return
+    tried.current.add(unread); readPdf(unread).catch(() => undefined)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unread])
   const [range, setRange] = useState<Range>(presets[2].range())
   const [capital, setCapital] = useState(1000000); const [riskPct, setRiskPct] = useState<number>(1)
   const [target, setTarget] = useState(settings.target); const [stop, setStop] = useState(settings.stop)
@@ -84,23 +106,34 @@ export default function Backtesting() {
   }, [])
   const saved = pdf ? pdf.strategies?.[partOf(pdf)]?.params : confirmed.find(s => s.id === sid)?.params
   const source = pdf ? `pdf:${pdf.id}` : sid ? `strategy:${sid}` : ''
-  const filledFrom = saved ? `${source}:${pdf ? partOf(pdf) : ''}` : ''
+  const keyOf = (p?: SavedPdf) => (p ? `pdf:${p.id}:${partOf(p)}` : source)
+  const tested = keyOf(pdf)
   // Choosing a strategy loads the values from its document; anything it does not define falls back to the defaults.
+  // A PDF that is read later keeps what the user typed meanwhile for the values it does not state.
+  const filled = useRef({ source: '', read: true })
   useEffect(() => {
-    if (!saved) return
-    setTarget(saved.targetPct ?? settings.target); setStop(saved.stopLossPct ?? settings.stop)
-    setAmbiguousBar(saved.conflictResolution === 'target_first' ? 'target' : 'stop')
+    const late = filled.current.source === source && !filled.current.read
+    filled.current = { source, read: !!saved }
+    setTarget(t => saved?.targetPct ?? (late ? t : settings.target)); setStop(s => saved?.stopLossPct ?? (late ? s : settings.stop))
+    setAmbiguousBar(b => (saved?.conflictResolution ? (saved.conflictResolution === 'target_first' ? 'target' : 'stop') : late ? b : 'stop'))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filledFrom])
+  }, [tested, !saved])
 
-  // A value the document defines is shown locked; the rest stays editable.
-  const locked = { target: saved?.targetPct != null, stop: saved?.stopLossPct != null, conflict: saved?.conflictResolution != null }
+  // What the document states is locked until one backtest of this strategy has completed, so the first run is the strategy as written.
+  // `baseline` names the strategy that run belongs to. Choosing another one clears it.
+  const [baseline, setBaseline] = useState('')
+  useEffect(() => setBaseline(b => (b === tested ? b : '')), [tested])
+  const doc = documentExits(saved), states = Object.keys(doc).length > 0
+  const unlocked = !!tested && baseline === tested
+  const customized = unlocked && isCustomized(doc, { target, stop, conflict: ambiguousBar })
+  const resetExits = () => { if (doc.target != null) setTarget(doc.target); if (doc.stop != null) setStop(doc.stop); if (doc.conflict) setAmbiguousBar(doc.conflict) }
+  const wait = reading && !saved && 'READING PDF'
+  const locked = { target: wait || (!unlocked && doc.target != null), stop: wait || (!unlocked && doc.stop != null), conflict: wait || (!unlocked && !!doc.conflict) }
   // Both follow the form directly, so they can never lag behind it. A picked style belongs to the strategy it was picked for.
   const sizing = sizePosition(capital, riskPct, stop)
   const pick = picked?.source === source ? picked.style : null
   const hold = holdingWindow(saved?.maxHoldingDays, pick)
   const setStyle = (style: TradingStyle | null) => setPicked(style && { source, style })
-  const anyLocked = Object.values(locked).some(Boolean)
 
   /** The first thing that stops a run, in words the user can act on. Pressing Run Backtest always runs the test or says this. */
   const problem = loading ? 'Your PDFs and strategies are still loading. Try again in a moment.'
@@ -109,6 +142,7 @@ export default function Backtesting() {
     : !range.start || !range.end || range.start >= range.end ? 'The start date must be before the end date.'
     : !(target > 0 && stop > 0 && stop < 100) ? 'Target and stop-loss must be above 0.'
     : !sizing ? 'Enter a capital amount above 0.' : null
+  const current = useRef(tested); current.current = tested
   const page = useRef<HTMLDivElement>(null), output = useRef<HTMLDivElement>(null)
   const run = async () => {
     if (running) return
@@ -121,15 +155,16 @@ export default function Backtesting() {
     try {
       let size = sizing, window = hold
       let what: { strategyId: string } | { pdfId: string; pdfStrategy: number } = { strategyId: sid }
-      if (pdf) {  // the PDF is only read when a test is run; after the first time the server has its logic
-        let ready = pdf
-        if (!pdf.strategies) { setReading(true); ready = await api.preparePdf(pdf.id).finally(() => setReading(false)); putPdf(ready) }
+      let key = tested
+      if (pdf) {  // normally read when it was selected; after the first time the server has its logic
+        const ready = pdf.strategies ? pdf : await readPdf(pdf.id)
+        key = keyOf(ready)
         const read = ready.strategies?.[partOf(ready)]?.params
-        size = sizePosition(capital, riskPct, read?.stopLossPct ?? stop) ?? sizing; window = holdingWindow(read?.maxHoldingDays, pick)
+        size = sizePosition(capital, riskPct, customized ? stop : read?.stopLossPct ?? stop) ?? sizing; window = holdingWindow(read?.maxHoldingDays, pick)
         what = { pdfId: pdf.id, pdfStrategy: partOf(ready) }
       }
-      const r = await api.backtest({ ...what, symbol: selected.symbol, exchange: selected.exchange, start: range.start, end: range.end, initialCapital: capital, positionPct: size.positionPct, riskPerTradePct: riskPct, targetPct: target, stopPct: stop, maxHoldDays: window.days, tradingStyle: window.style, commissionPct: commission, slippagePct: slippage, ambiguousBar })
-      setResult(r); toast({ kind: 'success', title: 'Backtest complete', body: `${r.strategy.name} on ${r.stock.exchange}:${r.stock.symbol} · ${r.metrics.totalTrades} trade(s)${r.jobId ? ' · saved to your history' : ''}` }, true)
+      const r = await api.backtest({ ...what, symbol: selected.symbol, exchange: selected.exchange, start: range.start, end: range.end, initialCapital: capital, positionPct: size.positionPct, riskPerTradePct: riskPct, targetPct: target, stopPct: stop, maxHoldDays: window.days, tradingStyle: window.style, commissionPct: commission, slippagePct: slippage, ambiguousBar, useCustomOverrides: customized })
+      setResult(r); if (key === current.current) setBaseline(key); toast({ kind: 'success', title: 'Backtest complete', body: `${r.strategy.name} on ${r.stock.exchange}:${r.stock.symbol} · ${r.metrics.totalTrades} trade(s)${r.jobId ? ' · saved to your history' : ''}` }, true)
     } catch (e) { setError(e instanceof ApiError ? e.message : 'Backtest failed.') } finally { setRunning(false) }
   }
   // The gold button in the top bar runs the test when this page is already open.
@@ -156,13 +191,18 @@ export default function Backtesting() {
             {lost && <p role="alert" className="text-xs leading-relaxed text-warn">That saved PDF was not found. It may have been deleted, so another entry is selected.</p>}
             {pdfsError && <p role="alert" className="text-xs leading-relaxed text-warn">Your saved PDFs could not be loaded. {pdfsError}</p>}
             {pdf && reading && <p role="status" className="flex items-center gap-2 text-xs text-mute"><Loader2 size={13} className="shrink-0 animate-spin text-brand" />Reading the rules in this PDF. This happens once.</p>}
-            {pdf && !pdf.strategies && !reading && <p className="text-xs leading-relaxed text-mute">This PDF is read when you run its first backtest. A target or stop-loss it states then replaces the value shown here, and the position size follows. Its holding period applies unless you pick a trading style.</p>}
+            {pdf && !pdf.strategies && !reading && <p className="text-xs leading-relaxed text-mute">{readError.pdf === pdf.id ? `This PDF could not be read yet. ${readError.text} Run Backtest tries again.` : 'This PDF is read before its first backtest.'} A target or stop-loss it states then replaces the value shown here, and the position size follows. Its holding period applies unless you pick a trading style.</p>}
             <div className="space-y-2 border-t border-hair pt-3 text-[11px] leading-relaxed text-mute">
               <p>Bars: <span className="num text-ink">1 day</span>. Signals use the close; orders fill at the next open.</p>
-              {saved && <p>{anyLocked ? (pdf ? 'Locked values come from this PDF. To change one, extract its rules in My Strategies.' : 'Locked values come from this strategy. To change one, edit its rules in My Strategies.') : `This ${pdf ? 'PDF' : 'strategy'} does not define a target or stop-loss, so the defaults are shown.`}{saved.exitBasis === 'close' && <> It checks target and stop on the <b className="font-semibold text-ink">closing price</b>, so one candle can never hit both.</>}</p>}
+              {saved && <p>{states ? (unlocked ? 'The first backtest is done, so you can now change the values from the document and run again. The document itself is not changed.' : `Locked values come from this ${pdf ? 'PDF' : 'strategy'}. They unlock for tuning after its first backtest.`) : `This ${pdf ? 'PDF' : 'strategy'} does not define a target or stop-loss, so the defaults are shown.`}{saved.exitBasis === 'close' && <> It checks target and stop on the <b className="font-semibold text-ink">closing price</b>, so one candle can never hit both.</>}</p>}
             </div>
           </Bay>
-          <Bay title="Risk & execution" icon={<SlidersHorizontal size={13} />} className="md:order-3 md:col-span-2 xl:order-none xl:col-span-1">
+          <Bay title="Risk & execution" icon={<SlidersHorizontal size={13} />} right={unlocked && states && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2" role="status">
+              <Badge tone={customized ? 'warn' : 'brand'} className="num !text-[10px]">{customized ? 'CUSTOMIZED' : 'TUNING UNLOCKED'}</Badge>
+              <button type="button" className="btn-ghost !px-2.5 !py-1 !text-xs" onClick={resetExits} disabled={!customized}><RotateCcw size={12} />Reset to PDF Defaults</button>
+            </div>
+          )} className="md:order-3 md:col-span-2 xl:order-none xl:col-span-1">
             <div className="grid grid-cols-2 content-start gap-x-3 gap-y-3.5">
               <NumberField label="Initial capital" value={capital} onChange={setCapital} suffix="₹" step={50000} min={10000} />
               <Select label="Risk per trade" value={riskPct} onChange={setRiskPct} options={RISK_LEVELS.map(value => ({ value: value as number, label: `${value}% of capital` }))} />

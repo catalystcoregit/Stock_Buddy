@@ -184,7 +184,7 @@ const Summary = memo(function Summary({ result }: { result: BacktestResult }) {
   return (
     <>
       <div className="flex flex-wrap items-end justify-between gap-3 pt-2">
-        <div className="min-w-0"><div className="eyebrow mb-2">Result</div><h2 className="text-lg font-semibold">{c.strategyName} <span className="text-mute">on</span> <span className="num text-brand">{c.exchange}:{c.symbol}</span></h2></div>
+        <div className="min-w-0"><div className="eyebrow mb-2">{p.customized ? 'Result / Customized' : 'Result'}</div><h2 className="text-lg font-semibold">{c.strategyName} <span className="text-mute">on</span> <span className="num text-brand">{c.exchange}:{c.symbol}</span></h2></div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-mute"><PeriodChip range={{ start: c.start, end: c.end }} /><span>Capital <span className="num text-ink">{inr(c.capital)}</span></span><span>Target <span className="num text-up">{c.target}%</span></span><span>Stop <span className="num text-down">{c.stop}%</span></span><span>Position <span className="num text-ink">{p.positionPct}%</span>{p.riskPerTradePct != null && <> at <span className="num text-ink">{Math.min(p.riskPerTradePct, p.stopPct)}%</span> risk</>}</span>{style && <span>{style.label} <span className="num text-ink">{p.tradingStyle === 'intraday' ? 'same day' : `${p.maxHoldDays} days`}</span></span>}</div>
       </div>
       <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">

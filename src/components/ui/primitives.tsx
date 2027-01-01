@@ -109,16 +109,16 @@ export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: readon
 }
 
 export function Select<T extends string | number>({ value, onChange, options, className, label, locked }: {
-  value: T; onChange: (v: T) => void; options: readonly (T | { value: T; label: string; group?: string })[]; className?: string; label?: string; locked?: boolean
+  value: T; onChange: (v: T) => void; options: readonly (T | { value: T; label: string; group?: string })[]; className?: string; label?: string; locked?: boolean | string
 }) {
   const items = options.map(o => (typeof o === 'object' ? o : { value: o, label: String(o), group: undefined }))
   const groups = [...new Set(items.map(o => o.group))]
   const option = (o: { value: T; label: string }) => <option key={String(o.value)} value={o.value}>{o.label}</option>
   return (
     <div className={className}>
-      {label && (locked ? <LockedLabel label={label} /> : <label className="label">{label}</label>)}
+      {label && (locked ? <LockedLabel label={label} tag={locked === true ? 'FROM PDF' : locked} /> : <label className="label">{label}</label>)}
       <div className="relative">
-        <select value={value} aria-label={label} disabled={locked} title={locked ? LOCK_HINT : undefined} onChange={e => onChange((typeof value === 'number' ? Number(e.target.value) : e.target.value) as T)} className={cn('input cursor-pointer appearance-none truncate pr-9', locked && 'input-locked')}>
+        <select value={value} aria-label={label} disabled={!!locked} title={locked ? LOCK_HINT : undefined} onChange={e => onChange((typeof value === 'number' ? Number(e.target.value) : e.target.value) as T)} className={cn('input cursor-pointer appearance-none truncate pr-9', locked && 'input-locked')}>
           {groups.map(g => { const inside = items.filter(o => o.group === g).map(option); return g ? <optgroup key={g} label={g}>{inside}</optgroup> : inside })}
         </select>
         {!locked && <ChevronDown size={15} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-mute" />}
@@ -127,25 +127,25 @@ export function Select<T extends string | number>({ value, onChange, options, cl
   )
 }
 
-const LOCK_HINT = "Set by the document. To change it, edit the extracted rules in My Strategies."
+const LOCK_HINT = "Set by the document. It unlocks after the first backtest of this strategy."
 /** Field header for a value that comes from the strategy document. */
-function LockedLabel({ label }: { label: string }) {
+function LockedLabel({ label, tag }: { label: string; tag: string }) {
   return (
     <div className="mb-1.5 flex items-center justify-between gap-1.5 text-xs font-medium text-mute" title={LOCK_HINT}>
       <span className="flex min-w-0 items-center gap-1.5"><Lock size={11} className="shrink-0 text-brand" /><span className="truncate">{label}</span></span>
-      <span className="num shrink-0 rounded-sm border border-brand/25 bg-brand/[0.08] px-1 text-[9px] font-medium leading-[14px] text-brand">FROM PDF</span>
+      <span className="num shrink-0 rounded-sm border border-brand/25 bg-brand/[0.08] px-1 text-[9px] font-medium leading-[14px] text-brand">{tag}</span>
     </div>
   )
 }
 export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
   return <div><label className="label">{label}</label>{children}{hint && <p className="mt-1 text-[11px] text-mute">{hint}</p>}</div>
 }
-export function NumberField({ label, value, onChange, suffix, step = 1, min = 0, max, locked }: { locked?: boolean; label: string; value: number; onChange: (n: number) => void; suffix?: string; step?: number; min?: number; max?: number }) {
+export function NumberField({ label, value, onChange, suffix, step = 1, min = 0, max, locked }: { locked?: boolean | string; label: string; value: number; onChange: (n: number) => void; suffix?: string; step?: number; min?: number; max?: number }) {
   return (
     <div>
-      {locked ? <LockedLabel label={label} /> : <label className="label truncate">{label}</label>}
+      {locked ? <LockedLabel label={label} tag={locked === true ? 'FROM PDF' : locked} /> : <label className="label truncate">{label}</label>}
       <div className="relative">
-        <input type="number" aria-label={label} readOnly={locked} title={locked ? LOCK_HINT : undefined} className={cn('input num', suffix && suffix.length > 2 ? 'pr-20' : 'pr-9', locked && 'input-locked')} value={value} step={step} min={min} max={max} onChange={e => onChange(Number(e.target.value))} />
+        <input type="number" aria-label={label} readOnly={!!locked} title={locked ? LOCK_HINT : undefined} className={cn('input num', suffix && suffix.length > 2 ? 'pr-20' : 'pr-9', locked && 'input-locked')} value={value} step={step} min={min} max={max} onChange={e => onChange(Number(e.target.value))} />
         {suffix && <span className="absolute right-3 top-1/2 -translate-y-1/2 num text-[11px] text-mute">{suffix}</span>}
       </div>
     </div>

@@ -49,6 +49,14 @@ def has_testable_entry(rules: list[Rule]) -> bool:
     return any(r.rule_type in ("entry", "filter") and _usable(r) for r in rules)
 
 
+def custom_exits(saved: dict[str, Any], target: float, stop: float, conflict: Optional[str]) -> list[str]:
+    """Each exit the document states that a run replaced, in words."""
+    out = [f"{name} {used:g}% instead of {own:g}%" for name, own, used in (("target", saved["targetPct"], target), ("stop-loss", saved["stopLossPct"], stop)) if own is not None and own != used]
+    if conflict and saved["conflictResolution"] and saved["conflictResolution"] != f"{conflict}_first":
+        out.append(f"{conflict} first instead of {saved['conflictResolution'].replace('_', ' ')} when one candle hits both")
+    return out
+
+
 def reading_notes(rules: list[Rule], saved: dict[str, Any], target: float, stop: float, hold: Optional[int]) -> list[str]:
     """What the user should know about logic that was read automatically."""
     unclear = [r for r in rules if r.ambiguous and r.user_acknowledged]
