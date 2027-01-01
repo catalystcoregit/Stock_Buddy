@@ -596,3 +596,24 @@ def test_the_trading_style_decides_how_long_a_trade_stays_open(client):
     assert intraday["params"]["maxHoldDays"] == 1 and max(t["holdDays"] for t in swing["trades"]) <= 10
     assert client.post("/api/backtest/run", json=pdf_body(pid, tradingStyle="swing", maxHoldDays=60)).status_code == 400
     assert client.post("/api/backtest/run", json=pdf_body(pid, tradingStyle="scalping")).status_code == 400
+
+
+def test_edited_exits_replace_the_documents_only_when_asked(client):
+    pid, sid = save_pdf(client)["id"], confirmed(client)  # the document says 6%, 4% and stop first
+    edited = dict(targetPct=12, stopPct=2, ambiguousBar="target", riskPerTradePct=1)
+    pdf = lambda **kw: client.post("/api/backtest/run", json=pdf_body(pid, **kw)).json()  # noqa: E731
+    exits = lambda r: tuple(r["params"][k] for k in ("targetPct", "stopPct", "ambiguousBar", "positionPct", "customized"))  # noqa: E731
+    base, tuned = pdf(**edited), pdf(**edited, useCustomOverrides=True)
+    assert exits(base) == (6, 4, "stop", 25, False) and exits(tuned) == (12, 2, "target", 50, True)
+    assert tuned["metrics"] != base["metrics"]
+    first = tuned["trades"][0]
+    assert first["stopPrice"] == pytest.approx(first["entryPrice"] * 0.98, abs=0.02) and first["targetPrice"] == pytest.approx(first["entryPrice"] * 1.12, abs=0.02)
+    assert any("target 12% instead of 6%, stop-loss 2% instead of 4%" in w for w in tuned["warnings"]) and not any("instead of" in w for w in base["warnings"])
+    # a value that is not sent still comes from the document, and sending the document's own values changes nothing
+    assert exits(pdf(targetPct=12, riskPerTradePct=1, useCustomOverrides=True)) == (12, 4, "stop", 25, True)
+    same = pdf(targetPct=6, stopPct=4, ambiguousBar="stop", riskPerTradePct=1, useCustomOverrides=True)
+    assert exits(same) == exits(base) and same["trades"] == base["trades"]
+    strategy = client.post("/api/backtest/run", json=body(sid, **edited, useCustomOverrides=True)).json()
+    assert exits(strategy) == exits(tuned) and strategy["trades"] == tuned["trades"]
+    # the saved document is untouched
+    assert exits(pdf(**edited)) == exits(base)

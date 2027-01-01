@@ -69,14 +69,14 @@ export interface MlReport {
 }
 export interface BacktestResult {
   jobId: string | null; strategy: { id: string; name: string }; source?: 'pdf' | 'strategy'; stock: { symbol: string; exchange: string; name: string | null; currency: string | null }
-  params: { start: string; end: string; initialCapital: number; positionPct: number; targetPct: number; stopPct: number; maxHoldDays: number | null; commissionPct: number; slippagePct: number; ambiguousBar: 'stop' | 'target'; exitBasis: 'close' | 'intraday'; riskPerTradePct?: number | null; tradingStyle?: TradingStyle | null }
+  params: { start: string; end: string; initialCapital: number; positionPct: number; targetPct: number; stopPct: number; maxHoldDays: number | null; commissionPct: number; slippagePct: number; ambiguousBar: 'stop' | 'target'; exitBasis: 'close' | 'intraday'; riskPerTradePct?: number | null; tradingStyle?: TradingStyle | null; customized?: boolean }
   metrics: BtMetrics; ml: MlReport; trades: BtTradeRow[]; equity: { date: string; equity: number }[]; drawdown: { date: string; drawdown: number; drawdownPct: number }[]
   monthlyReturns: { month: string; ret: number; pnl: number }[]; prices: { date: string; close: number }[]
   warnings: string[]; usedRules: string[]; skippedRules: string[]
   data: { source: string; fetchedAt: string; firstBar: string; lastBar: string; bars: number; warmupBars: number }; disclaimer: string
 }
 /** Tests a confirmed strategy or a saved PDF: give `strategyId` or `pdfId`, never both. */
-export interface BacktestRequest { strategyId?: string; pdfId?: string; pdfStrategy?: number; symbol: string; exchange: string; start: string; end: string; initialCapital: number; positionPct: number; targetPct: number; stopPct: number; maxHoldDays: number | null; commissionPct: number; slippagePct: number; ambiguousBar: 'stop' | 'target'; riskPerTradePct: number; tradingStyle: TradingStyle }
+export interface BacktestRequest { strategyId?: string; pdfId?: string; pdfStrategy?: number; symbol: string; exchange: string; start: string; end: string; initialCapital: number; positionPct: number; targetPct: number; stopPct: number; maxHoldDays: number | null; commissionPct: number; slippagePct: number; ambiguousBar: 'stop' | 'target'; riskPerTradePct: number; tradingStyle: TradingStyle; useCustomOverrides: boolean }
 
 /** One saved backtest, without its trades. */
 export interface BacktestSummary { id: string; strategyId: string | null; pdfId?: string | null; strategyName: string | null; symbol: string | null; exchange: string | null; params: Partial<BacktestResult['params']>; metrics: Partial<BtMetrics>; createdAt: string }

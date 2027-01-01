@@ -20,7 +20,7 @@ from config import ApiError, get_settings
 from database import Repository, SqliteRepository, SupabaseRepository, safe_name, source_name, verify_user
 from models import BacktestRequest, Category, ConfirmBatch, ConfirmItem, PdfPatch, Rule, SaveRules, StrategyPatch, clean_text
 from services.backtest_engine import Params, build_signals, run_backtest, to_bars
-from services.direct_pdf import compile_strategies, has_testable_entry, is_current, reading_notes
+from services.direct_pdf import compile_strategies, custom_exits, has_testable_entry, is_current, reading_notes
 from services.documents import MAX_BYTES, MIME, parse_document, tagged_pages, validation_report
 from services.groq_extractor import Strategy, extract_strategies
 from services.ml_model import score_trades
@@ -497,9 +497,11 @@ def create_backtest(repo: Repo, market: Market, req: BacktestRequest) -> dict[st
         if not has_testable_entry(rules):
             raise ApiError(422, "NOT_TESTABLE", f"None of the entry rules of “{chosen['name']}” can be tested on daily prices. Use Extract Rules to see how the PDF was read and to correct it.")
         saved = strategy_params(rules)
-        # The form may not know the document's values yet, so whatever the PDF states always wins over the form.
-        target, stop, hold = (own if own is not None else form for own, form in ((saved["targetPct"], target), (saved["stopLossPct"], stop), (saved["maxHoldingDays"], hold)))
-        conflict = ("target" if saved["conflictResolution"] == "target_first" else "stop") if saved["conflictResolution"] else conflict
+        # The form may not know the document's values yet, so whatever the PDF states wins over the form, unless the user edited it on purpose.
+        stated = ("target" if saved["conflictResolution"] == "target_first" else "stop") if saved["conflictResolution"] else None
+        pairs = ((saved["targetPct"], target), (saved["stopLossPct"], stop), (stated, conflict))
+        target, stop, conflict = ((form, own)[form is None] if req.use_custom_overrides else (own, form)[own is None] for own, form in pairs)
+        hold = saved["maxHoldingDays"] or hold
         if len(found) > 1:
             part = chosen["name"]
             warnings.append(f"This PDF holds {len(found)} strategies. This backtest tests only “{part}”.")
@@ -518,6 +520,9 @@ def create_backtest(repo: Repo, market: Market, req: BacktestRequest) -> dict[st
         warnings += holding_notes(req.trading_style, hold, saved["maxHoldingDays"])
     if req.pdf_id:
         warnings += reading_notes(rules, saved, target, stop, hold)
+    changed = custom_exits(saved, target, stop, conflict)
+    if changed:
+        warnings.insert(0, f"Customized run, not the strategy as the document states it: {', '.join(changed)}. Values tuned on past prices often do worse on new ones, so check them on another period.")
     position = position_size(req.risk_per_trade_pct, stop) if req.risk_per_trade_pct else req.position_pct
     end = min(req.end, date.today())
     p = Params(
@@ -562,7 +567,7 @@ def create_backtest(repo: Repo, market: Market, req: BacktestRequest) -> dict[st
         warnings.append(f"Only {len(result['trades'])} trade(s): too few for the win rate to be reliable.")
 
     params = {"start": p.start, "end": p.end, "initialCapital": p.initial_capital, "positionPct": p.position_pct, "targetPct": target, "stopPct": stop, "maxHoldDays": p.max_hold,
-              "commissionPct": p.commission_pct, "slippagePct": p.slippage_pct, "ambiguousBar": p.ambiguous_bar, "exitBasis": p.exit_basis, "riskPerTradePct": req.risk_per_trade_pct, "tradingStyle": req.trading_style,
+              "commissionPct": p.commission_pct, "slippagePct": p.slippage_pct, "ambiguousBar": p.ambiguous_bar, "exitBasis": p.exit_basis, "riskPerTradePct": req.risk_per_trade_pct, "tradingStyle": req.trading_style, "customized": bool(changed),
               **({"pdfStrategy": part} if part else {})}
     stock = {"symbol": symbol, "exchange": req.exchange, "name": None, "currency": info["currency"]}
     response = {
