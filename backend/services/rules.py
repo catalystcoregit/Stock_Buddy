@@ -38,6 +38,15 @@ def describe(rule: Rule) -> str:
     return f"{rule.rule_type.capitalize()}: {side(rule.metric, rule.period, 'lag')} {operator} {right}"
 
 
+def share_stochastic_lookback(r: Rule) -> Rule:
+    """%D is the 3-day average of %K, so both lines have %K's lookback. Documents write %D as "3-day", which is its smoothing, not a lookback."""
+    if r.metric == "stoch_k" and r.compare_metric == "stoch_d":
+        r.compare_period = r.period
+    elif r.metric == "stoch_d" and r.compare_metric == "stoch_k":
+        r.period = r.compare_period
+    return r
+
+
 def normalize_rule(rule: Rule) -> Rule:
     """Fixes rule types, fills industry-standard defaults and flags whatever cannot be evaluated with certainty."""
     r = rule.model_copy()
@@ -57,6 +66,7 @@ def normalize_rule(rule: Rule) -> Rule:
     r.period = r.period or DEFAULT_PERIOD.get(r.metric)
     if r.compare_metric:
         r.compare_period = r.compare_period or DEFAULT_PERIOD.get(r.compare_metric)
+    share_stochastic_lookback(r)
 
     for key, shown in (("lag", r.metric), ("ago", r.compare_metric)):
         earlier = r.option(key)

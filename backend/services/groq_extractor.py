@@ -36,7 +36,7 @@ metric / compare_metric:
  close open high low volume; sma ema rsi atr roc (period = days); macd macd_signal macd_hist; bb_upper bb_middle bb_lower (period, stddev);
  highest_high / lowest_low = highest high / lowest low of the PREVIOUS period days, excluding today; volume_sma = average volume of the PREVIOUS period days, excluding today.
  highest_close / lowest_close = highest / lowest CLOSING price of the PREVIOUS period days, excluding today.
- adx plus_di minus_di (period); williams_r (period, value from -100 to 0); stoch_k stoch_d (slow stochastic, period = lookback);
+ adx plus_di minus_di (period); williams_r (period, value from -100 to 0); stoch_k stoch_d (slow stochastic, period = the %K lookback for both, never %D's 3-day smoothing);
  keltner_upper keltner_lower (period = EMA period, stddev = ATR multiple, band_atr_period = ATR period).
  pe_ratio pb_ratio roe debt_to_equity revenue_growth dividend_yield.
  target_pct, stop_loss_pct (positive percent from entry), max_holding_days (trading days after entry), conflict_resolution (which exit wins when several qualify on one bar: value 0 = stop first, 1 = target first).

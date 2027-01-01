@@ -23,7 +23,7 @@ from services.backtest_engine import Params, build_signals, run_backtest, to_bar
 from services.documents import MAX_BYTES, MIME, parse_document, tagged_pages, validation_report
 from services.groq_extractor import Strategy, extract_strategies
 from services.ml_model import score_trades
-from services.rules import confirmation_problems, normalize_all, strategy_params
+from services.rules import confirmation_problems, normalize_all, share_stochastic_lookback, strategy_params
 from services.yahoo_client import PROVIDER, YahooFinanceClient
 
 log = logging.getLogger("quantora")
@@ -109,7 +109,7 @@ def _rules(row: dict[str, Any]) -> list[Rule]:
     out = []
     for r in row.get("extracted_rules") or []:
         try:
-            out.append(Rule.model_validate(r))
+            out.append(share_stochastic_lookback(Rule.model_validate(r)))
         except ValueError:
             out.append(Rule(rule_type=r["rule_type"], metric="unsupported", original_text=r.get("original_text") or "(unknown rule)", ambiguous=True))
     return out
