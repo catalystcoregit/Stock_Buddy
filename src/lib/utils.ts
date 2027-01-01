@@ -74,3 +74,6 @@ export function useFakeLoad(deps: unknown[] = [], ms = 650) {
   }, deps)
   return loading
 }
+
+/** Sent by the top bar's Run Backtest button when the Backtesting page is already open. */
+export const RUN_BACKTEST = 'q:run-backtest'

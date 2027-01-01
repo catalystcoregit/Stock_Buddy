@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { CalendarRange, Crosshair, Loader2, Play, SlidersHorizontal } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { api, ApiError, type BacktestResult, type ConfirmedStrategy } from '../lib/api'
@@ -6,7 +6,7 @@ import { StockPicker } from '../components/StockPicker'
 import type { Kept } from '../components/BacktestResults'
 import { DateRangeSelector, PeriodChip, presets, type Range } from '../components/DateRange'
 import { Card, CardHeader, ChartSkeleton, Badge, EmptyState, NumberField, PageHeader, Select, CardSkeleton } from '../components/ui/primitives'
-import { cn } from '../lib/utils'
+import { cn, RUN_BACKTEST } from '../lib/utils'
 
 /** The charts are a separate download. It starts as soon as this page opens, so it is ready before the first result. */
 const loadResults = () => import('../components/BacktestResults')
@@ -34,7 +34,7 @@ function RiskRewardBar({ stop, target }: { stop: number; target: number }) {
 }
 
 export default function Backtesting() {
-  const { liveStrategyId, setLiveStrategyId, selected, selectLive, settings, toast } = useApp()
+  const { liveStrategyId, setLiveStrategyId, selected, selectLive, settings, toast, reduceMotion } = useApp()
   const [confirmed, setConfirmed] = useState<ConfirmedStrategy[]>([]); const [loading, setLoading] = useState(true)
   const sid = confirmed.some(s => s.id === liveStrategyId) ? liveStrategyId : confirmed[0]?.id ?? ''
   const [range, setRange] = useState<Range>(presets[2].range())
@@ -65,21 +65,40 @@ export default function Backtesting() {
   const locked = { target: saved?.targetPct != null, stop: saved?.stopLossPct != null, hold: saved?.maxHoldingDays != null, conflict: saved?.conflictResolution != null }
   const anyLocked = Object.values(locked).some(Boolean)
 
-  const valid = !!range.start && range.start < range.end && target > 0 && stop > 0 && stop < 100 && capital > 0 && sizing > 0 && sizing <= 100
+  /** The first thing that stops a run, in words the user can act on. Pressing Run Backtest always runs the test or says this. */
+  const problem = loading ? 'Your strategies are still loading. Try again in a moment.'
+    : !sid ? 'Confirm a strategy first, in My Strategies.'
+    : !selected ? 'Choose a stock first.'
+    : !range.start || !range.end || range.start >= range.end ? 'The start date must be before the end date.'
+    : !(target > 0 && stop > 0 && stop < 100) ? 'Target and stop-loss must be above 0.'
+    : !(capital > 0 && sizing > 0 && sizing <= 100) ? 'Enter a capital amount, and a position size from 1 to 100%.' : null
+  const page = useRef<HTMLDivElement>(null), output = useRef<HTMLDivElement>(null)
   const run = async () => {
-    if (!selected || !sid) return
-    if (!valid) { toast({ kind: 'error', title: 'Check your inputs', body: 'Dates, capital, position size, target and stop-loss must be valid.' }); return }
+    if (running) return
+    if (problem || !selected) {
+      toast({ kind: 'error', title: 'Backtest not started', body: problem ?? '' })
+      if (!loading && sid && !selected) page.current?.querySelector<HTMLInputElement>('[aria-label="Search stock"]')?.focus()
+      return
+    }
     setRunning(true); setError(null)
     try {
       const r = await api.backtest({ strategyId: sid, symbol: selected.symbol, exchange: selected.exchange, start: range.start, end: range.end, initialCapital: capital, positionPct: sizing, targetPct: target, stopPct: stop, maxHoldDays: Math.max(0, Math.round(maxHold)), commissionPct: commission, slippagePct: slippage, ambiguousBar })
       setResult(r); toast({ kind: 'success', title: 'Backtest complete', body: `${r.strategy.name} on ${r.stock.exchange}:${r.stock.symbol} · ${r.metrics.totalTrades} trade(s)${r.jobId ? ' · saved to your history' : ''}` }, true)
     } catch (e) { setError(e instanceof ApiError ? e.message : 'Backtest failed.') } finally { setRunning(false) }
   }
+  // The gold button in the top bar runs the test when this page is already open.
+  const latest = useRef(run); latest.current = run
+  useEffect(() => { const h = () => void latest.current(); window.addEventListener(RUN_BACKTEST, h); return () => window.removeEventListener(RUN_BACKTEST, h) }, [])
+  // The form fills the first screen, so bring the progress, the result or the error into view.
+  const behavior = reduceMotion ? 'auto' : 'smooth'
+  useEffect(() => { if (running || error) output.current?.scrollIntoView({ behavior, block: 'start' }) }, [running, error, behavior])
+
+  const runButton = (className?: string) => <button className={cn('btn-primary !px-6 !py-2.5', className)} onClick={run} disabled={running}>{running ? <Loader2 size={16} className="animate-spin" /> : <Play size={15} />}{running ? 'Running' : 'Run Backtest'}</button>
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" ref={page}>
       <PageHeader eyebrow="Module 03 / Historical simulation" title="Backtesting" sub="Configure capital, position sizing, targets and stop-loss, then review how the strategy would have behaved." actions={<Badge className="num !text-[10px]">HISTORICAL SIMULATION · NOT LIVE TRADING</Badge>} />
       <Card glow className="z-10">
-        <CardHeader eyebrow="Setup" title="Backtest configuration" />
+        <CardHeader eyebrow="Setup" title="Backtest configuration" right={runButton()} />
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           <Bay title="Instrument & strategy" icon={<Crosshair size={13} />} className="space-y-4">
             <StockPicker label="Stock" value={selected} onSelect={h => selectLive({ symbol: h.symbol, exchange: h.exchange, name: h.name })} />
@@ -106,14 +125,19 @@ export default function Backtesting() {
         </div>
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-hair pt-4">
           <PeriodChip range={range} />
-          <button className="btn-primary w-full !px-6 !py-2.5 sm:w-auto" onClick={run} disabled={running || !selected || !sid || !valid}>{running ? <Loader2 size={16} className="animate-spin" /> : <Play size={15} />}Run Backtest</button>
+          <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto">
+            {problem && !loading && <p className="text-xs text-warn">{problem}</p>}
+            {runButton('w-full sm:w-auto')}
+          </div>
         </div>
       </Card>
 
+      <div ref={output} className="scroll-mt-20 space-y-6">
       {error && !running && <div role="alert" className="rounded-md border border-down/30 bg-down/10 p-4 text-[13px] text-down">{error}{result && ' The result below is from your previous run.'}</div>}
       {running ? (<><div className="grid grid-cols-2 gap-4 md:grid-cols-4">{Array.from({ length: 4 }).map((_, i) => <CardSkeleton key={i} rows={1} />)}</div><Card><ChartSkeleton h={300} /></Card></>) : !result ? (error ? null : <EmptyState icon={<Crosshair size={24} />} title="No backtest yet" body={loading ? "Loading your confirmed strategies…" : confirmed.length ? "Pick a stock and period, then run the backtest." : "Confirm a strategy first (Upload Strategy), then come back."} />) : result.trades.length === 0 ? <div className="space-y-3"><EmptyState title="No trades were triggered" body="Nothing is estimated: with these rules and this period, no entry signal occurred. Try a longer period." />{result.warnings.map(w => <div key={w} className="rounded-md border border-warn/25 bg-warn/[0.07] p-3 text-xs text-warn">{w}</div>)}</div> : (
         <Suspense fallback={<Card><ChartSkeleton h={300} /></Card>}><BacktestResults result={result} kept={kept} /></Suspense>
       )}
+      </div>
     </div>
   )
 }
