@@ -97,7 +97,7 @@ def build_signals(df: pd.DataFrame, rules: list[Rule]) -> Signals:
         if usable:
             try:
                 hits = evaluate_rule(df, r)
-            except ValueError:
+            except (ValueError, ZeroDivisionError, OverflowError):  # an impossible indicator setting: the rule is reported as left out
                 usable = False
         if not usable:
             skipped.append(r.original_text)

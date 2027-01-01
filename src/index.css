@@ -18,6 +18,8 @@
   --cyan: 125 162 206;    /* #7DA2CE steel blue: neutral, non-directional data */
   --up: 34 197 94;        /* #22C55E profit only */
   --down: 244 63 94;      /* #F43F5E loss only */
+  /* Lighter red, only for small loss figures and badges on a red tint (WCAG AA). */
+  --down-ink: 251 113 133;
   --warn: 245 158 11;     /* #F59E0B needs attention */
   --filter: 216 180 106;  /* filter rules */
   --mark: linear-gradient(135deg, #E5C882 0%, #C59B49 100%);   /* active navigation item */
@@ -55,6 +57,7 @@
   --filter: 184 125 36;
   /* The same pigments ground darker, for small text on paper (WCAG AA). */
   --down-ink: 148 38 24;
+  --up-ink: 20 82 54;
   --warn-ink: 125 79 16;
   --equity: #1B3B5F;
   --mark: #C83E2B;
@@ -194,6 +197,8 @@ select option { background: rgb(var(--panel)); color: rgb(var(--ink)); }
 [data-theme='light'] .nav-on { background: rgba(27, 59, 95, 0.08); }
 [data-theme='light'] .scrim { background: rgba(28, 27, 24, 0.42); }
 
+.on-tint.text-down { color: rgb(var(--down-ink)); }
+[data-theme='light'] .on-tint.text-up { color: rgb(var(--up-ink)); }
 [data-theme='light'] .text-down { color: rgb(var(--down-ink)); }
 [data-theme='light'] .text-warn { color: rgb(var(--warn-ink)); }
 [data-theme='light'] .text-filter { color: rgb(var(--warn-ink)); }

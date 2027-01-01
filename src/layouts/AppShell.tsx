@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  BarChart3, Bell, BookOpen, CandlestickChart, ChevronDown, FileText, FlaskConical, FolderKanban, HelpCircle, History,
-  LayoutDashboard, LineChart, LogOut, Menu, Moon, MoreHorizontal, Play, Search, Settings as SettingsIcon, Sun, Upload, User, X, Radar, Activity, Clock3,
+  BarChart3, Bell, BookOpen, CandlestickChart, ChevronDown, FileText, FlaskConical, FolderKanban, History,
+  LayoutDashboard, LineChart, LogOut, Menu, Moon, MoreHorizontal, Play, Search, Settings as SettingsIcon, ShieldCheck, Sun, Upload, User, X, Radar, Activity, Clock3,
 } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { useAuth } from '../context/AuthContext'
@@ -20,9 +20,7 @@ export const nav = [
   { to: '/settings', label: 'Settings', icon: SettingsIcon },
 ]
 
-const livePages = nav.map(n => n.to)
-
-const comingSoon = [
+export const comingSoon = [
   { to: '/overview', label: 'Overview', icon: LayoutDashboard },
   { to: '/stocks', label: 'Stock Screener', icon: Radar },
   { to: '/analysis', label: 'Stock Analysis', icon: CandlestickChart },
@@ -98,7 +96,7 @@ function DataStatus({ full }: { full?: boolean }) {
   )
 }
 
-const initials = (name: string) => name.split(' ').map(x => x[0]).join('').slice(0, 2)
+export const initials = (name: string) => name.trim().split(/\s+/).map(x => x[0]).join('').slice(0, 2).toUpperCase() || 'U'
 const modules = nav.slice(0, 3)
 
 function Notifications() {
@@ -110,12 +108,13 @@ function Notifications() {
     )}>
       {() => (
         <div>
-          <div className="flex items-center justify-between px-3 py-2"><span className="text-sm font-semibold">Notifications</span><button className="text-xs font-semibold text-brand" onClick={e => { e.stopPropagation(); markAllRead() }}>Mark all read</button></div>
+          <div className="flex items-center justify-between px-3 py-2"><span className="text-sm font-semibold">Notifications</span>{unread > 0 && <button className="text-xs font-semibold text-brand" onClick={e => { e.stopPropagation(); markAllRead() }}>Mark all read</button>}</div>
+          {notifications.length === 0 && <p className="px-3 py-5 text-center text-xs text-mute">Nothing yet. Finished extractions and backtests appear here.</p>}
           {notifications.map(n => (
             <div key={n.id} className="flex gap-3 rounded-md px-3 py-2.5 hover:bg-brand/[0.06]">
               <span className={cn('mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full', n.unread ? 'bg-brand' : 'bg-line')} />
               <div className="min-w-0"><div className="text-[13px] font-semibold">{n.title}</div><div className="text-xs text-mute">{n.body}</div></div>
-              <span className="num ml-auto text-[11px] text-mute">{n.time}</span>
+              <span className="num ml-auto text-[11px] text-mute">{n.at}</span>
             </div>
           ))}
         </div>
@@ -131,19 +130,16 @@ function ThemeToggle() {
   return <button className="btn-ghost icon-btn !p-2" aria-label={label} title={label} onClick={() => updateSettings({ theme: next })}>{next === 'light' ? <Sun size={17} /> : <Moon size={17} />}</button>
 }
 
-function useHelp() {
-  const { toast } = useApp()
-  return [
-    { icon: BookOpen, label: 'Getting started guide', run: () => toast({ kind: 'info', title: 'Getting started guide', body: 'Opens in the real product (demo).' }) },
-    { icon: FileText, label: 'PDF formatting tips', run: () => toast({ kind: 'info', title: 'PDF formatting tips', body: 'Opens in the real product (demo).' }) },
-    { icon: HelpCircle, label: 'Contact support', run: () => toast({ kind: 'info', title: 'Support', body: 'Contact form arrives in a later part.' }) },
-  ]
-}
+const help = [
+  { icon: BookOpen, label: 'Getting started', to: '/help' },
+  { icon: ShieldCheck, label: 'Privacy Policy', to: '/privacy' },
+  { icon: FileText, label: 'Terms & Conditions', to: '/terms' },
+]
 
 /** Desktop, 1024px and up. */
 function CommandBar() {
   const { settings } = useApp()
-  const auth = useAuth(), go = useNavigate(), help = useHelp()
+  const auth = useAuth(), go = useNavigate()
   const { pathname } = useLocation()
   const soonActive = comingSoon.some(i => i.to === pathname)
   const link = 'relative flex h-full items-center whitespace-nowrap px-3 text-[13px] font-medium transition-colors duration-150'
@@ -174,7 +170,7 @@ function CommandBar() {
             <div className="px-3 py-2"><div className="text-[13px] font-semibold">{settings.name}</div><div className="truncate text-xs text-mute">{settings.email}</div></div>
             <div className="my-1 h-px bg-hair" />
             <MenuItem icon={<User size={15} />} onClick={() => { close(); go('/settings') }}>Profile & settings</MenuItem>
-            {help.map(h => <MenuItem key={h.label} icon={<h.icon size={15} />} onClick={() => { close(); h.run() }}>{h.label}</MenuItem>)}
+            {help.map(h => <MenuItem key={h.label} icon={<h.icon size={15} />} onClick={() => { close(); go(h.to) }}>{h.label}</MenuItem>)}
             <div className="my-1 h-px bg-hair" />
             <MenuItem icon={<LogOut size={15} />} danger onClick={() => { close(); auth.signOut() }}>Sign out</MenuItem>
           </>)}
@@ -203,7 +199,7 @@ function MobileBar({ searching, setSearching }: { searching: boolean; setSearchi
 
 function MobileMenu() {
   const { mobileNav, setMobileNav, settings } = useApp()
-  const auth = useAuth(), help = useHelp()
+  const auth = useAuth()
   const close = () => setMobileNav(false)
   useEffect(() => {
     if (!mobileNav) return
@@ -231,7 +227,7 @@ function MobileMenu() {
               <div className="eyebrow !mt-4 border-t border-hair px-3 pb-2.5 pt-5">Coming soon</div>
               {comingSoon.map(n => item(n, true))}
               <div className="eyebrow !mt-4 border-t border-hair px-3 pb-2.5 pt-5">Help</div>
-              {help.map(h => <button key={h.label} onClick={() => { close(); h.run() }} className={cn(row, 'w-full text-mute')}><h.icon size={18} />{h.label}</button>)}
+              {help.map(h => item(h, true))}
             </nav>
             <div className="shrink-0 space-y-3 border-t border-hair p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
               <DataStatus full />
@@ -270,8 +266,8 @@ export default function AppShell() {
         <motion.div key={loc.pathname} style={{ willChange: 'auto' }} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: reduceMotion ? 0 : 0.2, ease: 'easeOut' }}><Outlet /></motion.div>
       </main>
       <footer className="relative border-t border-hair px-4 py-4 text-center text-[11px] leading-relaxed text-mute">
-        {livePages.includes(loc.pathname) ? <>Quantora · backtests are historical simulations on Yahoo Finance (NSE/BSE) prices, not investment advice.</>
-          : <>Quantora · preview page · figures here may be <b className="text-warn">simulated demo data</b>, not investment advice.</>}
+        Quantora · backtests are historical simulations on Yahoo Finance (NSE/BSE) prices, not investment advice.
+        <span className="ml-2 inline-flex gap-3"><Link to="/privacy" className="underline underline-offset-2 hover:text-ink">Privacy</Link><Link to="/terms" className="underline underline-offset-2 hover:text-ink">Terms</Link></span>
       </footer>
       <ToastHost />
     </div>

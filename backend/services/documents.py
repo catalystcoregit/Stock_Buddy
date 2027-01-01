@@ -80,6 +80,8 @@ def _read_docx(data: bytes, doc: ParsedDocument) -> None:
 
 
 def _read_txt(data: bytes, doc: ParsedDocument) -> None:
+    if data[:2] not in (b"\xff\xfe", b"\xfe\xff") and any(b < 9 or 13 < b < 32 and b != 27 for b in data):
+        raise ApiError(400, "NOT_TEXT", "This file is not plain text. Save it as a .txt, .pdf or .docx document and try again.")
     encodings = ("utf-16",) if data[:2] in (b"\xff\xfe", b"\xfe\xff") else ("utf-8-sig", "cp1252")
     for encoding in encodings:
         try:
@@ -113,7 +115,7 @@ def parse_document(filename: str, data: bytes) -> ParsedDocument:
 def validation_report(doc: ParsedDocument) -> dict[str, Any]:
     code = doc.problem.code if doc.problem else None
     size = f"{doc.size / 1048576:.1f} MB" if doc.size >= 1048576 else f"{max(1, round(doc.size / 1024))} KB"
-    bad_format = code in ("UNSUPPORTED_TYPE", "NOT_A_PDF", "NOT_A_DOCX", "EMPTY_FILE")
+    bad_format = code in ("UNSUPPORTED_TYPE", "NOT_A_PDF", "NOT_A_DOCX", "NOT_TEXT", "EMPTY_FILE")
     has_text = doc.text_chars >= MIN_TEXT_CHARS
 
     def check(key: str, label: str, value: str, status: str) -> dict[str, str]:

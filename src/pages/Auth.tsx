@@ -12,6 +12,7 @@ function Frame({ children }: { children: React.ReactNode }) {
       <div className="atmosphere pointer-events-none fixed inset-0" aria-hidden />
       <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="surface gradient-border !shadow-pop relative w-full max-w-[420px] p-8">
         <div className="mb-6 flex justify-center"><Logo /></div>{children}
+        <p className="mt-6 flex justify-center gap-4 border-t border-hair pt-4 text-[11px] text-mute"><a target="_blank" rel="noreferrer" href="#/privacy" className="tap inline-flex items-center underline underline-offset-2 hover:text-ink">Privacy Policy</a><a target="_blank" rel="noreferrer" href="#/terms" className="tap inline-flex items-center underline underline-offset-2 hover:text-ink">Terms &amp; Conditions</a></p>
       </motion.div>
     </div>
   )
@@ -51,6 +52,7 @@ export function AuthPage() {
         {mode !== 'reset' && <Field label="Password"><input className="input" type="password" required minLength={mode === 'up' ? 8 : 1} value={password} onChange={e => setPassword(e.target.value)} autoComplete={mode === 'in' ? 'current-password' : 'new-password'} /></Field>}
         {err && <div role="alert" className="flex items-center gap-2 rounded-lg border border-down/30 bg-down/10 p-3 text-sm text-down"><AlertTriangle size={15} />{err}</div>}
         {info && <div className="flex items-center gap-2 rounded-lg border border-up/30 bg-up/10 p-3 text-sm text-up"><CheckCircle2 size={15} />{info}</div>}
+        {mode === 'up' && <p className="text-xs leading-relaxed text-mute">By creating an account you agree to the <a target="_blank" rel="noreferrer" href="#/terms" className="underline underline-offset-2">Terms &amp; Conditions</a> and <a target="_blank" rel="noreferrer" href="#/privacy" className="underline underline-offset-2">Privacy Policy</a>.</p>}
         <button className="btn-primary w-full" disabled={busy}>{busy ? <Loader2 size={16} className="animate-spin" /> : mode === 'in' ? <LogIn size={16} /> : mode === 'up' ? <UserPlus size={16} /> : <Mail size={16} />}{mode === 'in' ? 'Sign in' : mode === 'up' ? 'Create account' : 'Send reset link'}</button>
       </form>
       <div className="mt-5 flex justify-between text-xs font-semibold">

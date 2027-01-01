@@ -11,9 +11,9 @@ export function useSymbolSearch(q: string) {
   useEffect(() => {
     let live = true
     const t = q.trim()
-    if (t.length < 1) { setHits([]); setErr(null); return }
+    if (t.length < 1) { setHits([]); setErr(null); setBusy(false); return }
+    setBusy(true)
     const id = setTimeout(async () => {
-      setBusy(true)
       try { const r = await api.searchStocks(t); if (live) { setHits([...r.results].sort((a, b) => Number(b.exchange === settings.exchange) - Number(a.exchange === settings.exchange))); setErr(null) } }
       catch (e) { if (live) { setErr(e instanceof ApiError ? e.message : 'Search failed'); setHits([]) } } finally { if (live) setBusy(false) }
     }, 350)

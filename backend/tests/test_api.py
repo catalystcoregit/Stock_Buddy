@@ -264,3 +264,76 @@ def test_supabase_rows_match_the_real_schema(supa):
         ddl = re.search(rf"create table public\.{table} \((.*?)\n\);", sql, re.S).group(1)
         columns = set(re.findall(r"^\s{2}(\w+)\s", ddl, re.M))
         assert fake.tables[table] and set().union(*fake.tables[table]) - columns <= ({"created_at", "updated_at", "id"}), table
+
+
+# ---------------------------------------------------------------- security
+@pytest.mark.parametrize("name, data, status", [
+    ("tool.exe", b"MZ\x90\x00 not a document", 415), ("photo.jpg", b"\xff\xd8\xff\xe0 image", 415), ("noextension", b"some text that is long enough", 415),
+    ("fake.pdf", b"MZ\x90\x00 renamed program, not a pdf", 400), ("fake.docx", b"plain text renamed to docx, long enough", 400),
+    ("fake.txt", b"MZ\x90\x00\x03\x00\x00 renamed program, long enough to look like text", 400), ("zip.docx", b"PK\x03\x04 broken archive, long enough", 422),
+    ("empty.pdf", b"", 400), ("big.txt", b"a" * (10 * 1024 * 1024 + 1), 413),
+])
+def test_bad_files_are_refused_by_the_server(client, name, data, status):
+    answer = client.post("/api/strategies", files={"file": (name, data, "application/pdf")}, data={"name": "x"})
+    assert answer.status_code == status and answer.json()["error"]["message"]
+    report = client.post("/api/strategies/validate", files={"file": (name, data, "application/pdf")})
+    assert report.status_code == 200 and report.json()["ok"] is False
+    assert client.get("/api/strategies").json()["strategies"] == []
+
+
+def test_injection_text_is_stored_as_plain_text(client):
+    name = "'); drop table strategies;-- <script>alert(1)</script>"
+    sid = upload(client, name=name + "\x00\x07", description="<img src=x onerror=alert(1)>\x00").json()["strategy"]["id"]
+    row = client.get(f"/api/strategies/{sid}").json()["strategy"]
+    assert row["name"] == name and row["description"] == "<img src=x onerror=alert(1)>"
+    assert client.get("/api/strategies", params={"search": "' or 1=1 --"}).json()["strategies"] == []
+    assert client.get("/api/strategies/' or 1=1").status_code == 400
+    assert client.patch(f"/api/strategies/{sid}", json={"name": "a\u0000b"}).json()["strategy"]["name"] == "ab"
+
+
+@pytest.mark.parametrize("body", [
+    {"symbol": "TCS;DROP"}, {"symbol": "../../etc"}, {"start": "2024-06-01", "end": "2024-01-01"}, {"start": "2024-01-01", "end": "2024-01-01"}, {"start": "nonsense"},
+    {"initialCapital": -1}, {"positionPct": 101}, {"targetPct": 0}, {"stopPct": 100}, {"commissionPct": -1}, {"ambiguousBar": "both"}, {"maxHoldDays": -1},
+])
+def test_invalid_backtest_input(client, body):
+    good = {"strategyId": "00000000-0000-4000-8000-000000000000", "symbol": "TCS", "start": "2024-01-01", "end": "2024-06-01"}
+    answer = client.post("/api/backtests", json={**good, **body})
+    assert answer.status_code == 400 and answer.json()["error"]["code"] == "VALIDATION"
+
+
+@pytest.mark.parametrize("unit", ["atr=0", "atr=-5", "stddev=abc", "stddev=nan", "macd=0/0/0", "macd=1/2", "lag=-3", "lag=1e9", "atr=99999999999999999999"])
+def test_impossible_indicator_settings_never_crash(client, unit):
+    from conftest import rule
+    from services.backtest_engine import build_signals
+    for metric in ("keltner_upper", "bb_upper", "macd"):
+        build_signals(random_walk(60), [rule(metric=metric, period=20, value=1, value_unit=unit)])
+
+
+def test_cors_and_headers(client):
+    assert load_settings({"VERCEL": "1"}).cors_origins == ("https://stockbuddy-mocha.vercel.app",)
+    assert all("localhost" in o or "127.0.0.1" in o for o in load_settings({}).cors_origins)
+    evil = client.get("/api/health", headers={"Origin": "https://evil.example"})
+    assert "access-control-allow-origin" not in evil.headers
+    assert evil.headers["cache-control"] == "no-store" and evil.headers["x-content-type-options"] == "nosniff"
+    assert client.options("/api/strategies", headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"}).status_code == 400
+
+
+def test_every_data_endpoint_needs_a_sign_in(tmp_path, monkeypatch):
+    live = load_settings({"SUPABASE_URL": "https://x.supabase.co", "NEXT_PUBLIC_SUPABASE_ANON_KEY": "anon", "QUANTORA_DATA_DIR": str(tmp_path)})
+    monkeypatch.setattr(main, "get_settings", lambda: live)
+    c, sid, public = TestClient(main.app), "00000000-0000-4000-8000-000000000000", {"/api/health", "/api/health/market"}
+    checked = 0
+    for path, methods in main.app.openapi()["paths"].items():
+        if path in public:
+            continue
+        for method in methods:
+            url = path.replace("{sid}", sid).replace("{job_id}", sid).replace("{symbol}", "TCS")
+            assert c.request(method, url, **({"data": {"name": "x"}} if url == "/api/strategies" and method == "post" else {"json": {"rules": [], "strategyId": sid, "symbol": "TCS", "start": "2024-01-01", "end": "2024-02-01"}} if method in ("put", "patch", "post") else {})).status_code == 401, (method, path)
+            checked += 1
+    assert checked >= 14
+
+
+def test_hosted_site_without_supabase_refuses_instead_of_sharing_local_data(client, monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    res = client.get("/api/strategies")
+    assert res.status_code == 503 and res.json()["error"]["code"] == "NOT_CONFIGURED"

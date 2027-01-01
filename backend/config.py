@@ -16,6 +16,7 @@ from typing import Mapping, Optional
 from dotenv import dotenv_values
 
 BASE_DIR = Path(__file__).resolve().parent
+PRODUCTION_ORIGIN = "https://stockbuddy-mocha.vercel.app"
 ENV_FILES = (BASE_DIR / ".env", BASE_DIR.parent / ".env.local", BASE_DIR.parent / ".env")
 
 
@@ -82,7 +83,8 @@ def load_settings(env: Optional[Mapping[str, Optional[str]]] = None) -> Settings
     key = first("SUPABASE_KEY", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SECRET_KEY")
     anon = first("NEXT_PUBLIC_SUPABASE_ANON_KEY", "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY")
     service = next((k for k in (key, first("SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SECRET_KEY")) if _is_service_key(k)), None)
-    origins = first("CORS_ORIGINS", default="http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173")
+    # The live site calls the API on its own address and needs no CORS at all. VERCEL is set by the host, so localhost is never allowed there.
+    origins = first("CORS_ORIGINS", default=PRODUCTION_ORIGIN if first("VERCEL") else "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173")
     return Settings(
         groq_key=first("GROQ_API_KEY"),
         groq_model=first("GROQ_MODEL", default="openai/gpt-oss-120b") or "",
