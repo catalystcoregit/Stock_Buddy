@@ -1,26 +1,28 @@
-import { memo, useCallback, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlertTriangle, ArrowRight, Check, CheckCircle2, Edit3, FileText, Loader2, Plus, RefreshCw, ScanText, Trash2, UploadCloud, X } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Check, CheckCircle2, Edit3, FileText, Loader2, Play, Plus, RefreshCw, ScanText, Trash2, UploadCloud, X } from 'lucide-react'
 import { useApp } from '../context/AppContext'
-import { api, ApiError, type ExtractedStrategy, type FileValidation, type ServerRule } from '../lib/api'
+import { api, ApiError, type ExtractedStrategy, type FileValidation, type SavedPdf, type ServerRule } from '../lib/api'
 import { blankRule, compareMetrics, defaultPeriod, metricLabel, needsReview, opText, parameterMetrics, ruleAccent, ruleCondition, ruleFormula, ruleOption, ruleTitle, ruleTypeName, ruleValue, typeLabel } from '../lib/rules'
 import { Badge, Card, CardHeader, EmptyState, Field, PageHeader, ProgressBar, Select } from '../components/ui/primitives'
 import { Hero } from '../components/Hero'
 import { ConfirmDialog, Modal } from '../components/ui/overlays'
 import { cn } from '../lib/utils'
 
-const steps = ['Upload PDF', 'Extract Rules', 'Review Rules', 'Confirm & Save']
+const DIRECT = ['Upload & Auto-save', 'Run Backtest']
+const REVIEW = ['Upload PDF', 'Extract Rules', 'Review Rules', 'Confirm & Save']
 const MAX_MB = 10
-type Phase = 'idle' | 'ready' | 'uploading' | 'extracting' | 'review' | 'saved'
+/** `stored`: the file is in Saved PDFs and can be backtested. Everything after it belongs to the optional rule review. */
+type Phase = 'idle' | 'uploading' | 'rejected' | 'stored' | 'extracting' | 'review' | 'saved'
 const sz = (b: number) => (b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB')
 export const CATEGORIES = ['Hybrid', 'Momentum', 'Mean Reversion', 'Technical', 'Value', 'Growth', 'Quality']
 
-function Stepper({ current }: { current: number }) {
+function Stepper({ steps, current }: { steps: string[]; current: number }) {
   return (
     <div className="surface mb-6 px-4 py-4 md:px-5">
     <p className="mb-3.5 flex items-baseline justify-between gap-3 md:hidden"><span className="text-[13px] font-semibold">{current >= steps.length ? 'All steps complete' : steps[current]}</span><span className="num text-[11px] text-mute">{Math.min(current + 1, steps.length)} / {steps.length}</span></p>
-    <ol className="grid grid-cols-[1fr_1fr_1fr_28px] md:grid-cols-4" aria-label="Progress">
+    <ol className={cn('grid', steps.length === 2 ? 'grid-cols-[1fr_28px] md:grid-cols-2' : 'grid-cols-[1fr_1fr_1fr_28px] md:grid-cols-4')} aria-label="Progress">
       {steps.map((s, i) => {
         const done = i < current, active = i === current
         return (
@@ -128,9 +130,11 @@ export function RuleEditor({ rule, onClose, onSave }: { rule: ServerRule | null;
 }
 
 export default function UploadStrategy() {
-  const { toast, refreshLive, setLiveStrategyId } = useApp()
+  const { toast, refreshLive, setLiveStrategyId, putPdf } = useApp()
+  const nav = useNavigate(), { state } = useLocation()
   const [phase, setPhase] = useState<Phase>('idle')
-  const [file, setFile] = useState<File | null>(null)
+  const [file, setFile] = useState<{ name: string; size: number } | null>(null)
+  const [pdf, setPdf] = useState<SavedPdf | null>(null)
   const [fileErr, setFileErr] = useState<string | null>(null)
   const [drag, setDrag] = useState(false)
   const [name, setName] = useState(''); const [desc, setDesc] = useState(''); const [cat, setCat] = useState('Hybrid')
@@ -139,7 +143,7 @@ export default function UploadStrategy() {
   const [found, setFound] = useState<(ExtractedStrategy & { confirmed?: boolean })[]>([])
   const [info, setInfo] = useState<{ model: string; warnings: string[] } | null>(null)
   const [validation, setValidation] = useState<FileValidation | null>(null)
-  const picked = useRef<File | null>(null)
+  const card = useRef<HTMLDivElement>(null)
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState<number | null>(null); const [adding, setAdding] = useState<ServerRule | null>(null)
   const [deleting, setDeleting] = useState<number | null>(null)
@@ -153,28 +157,55 @@ export default function UploadStrategy() {
     if (!/\.(pdf|docx|txt)$/i.test(f.name)) { setFileErr('Only PDF, DOCX and TXT files are accepted.'); return }
     if (f.size > MAX_MB * 1048576) { setFileErr(`File exceeds the ${MAX_MB} MB limit.`); return }
     if (f.size === 0) { setFileErr('File is empty.'); return }
-    setFileErr(null); setFile(f); setPhase('ready'); setName(n => n || f.name.replace(/\.(pdf|docx|txt)$/i, '').replace(/[-_]/g, ' '))
-    setValidation(null); picked.current = f
-    try { const v = await api.validateFile(f); if (picked.current === f) { setValidation(v); if (v.message) setError(v.message) } } catch (e) { if (picked.current === f) fail(e) }
+    setFileErr(null); setFile(f); setValidation(null); setPhase('uploading')
+    const sent = { title: name.trim(), description: desc, category: cat }
+    try {
+      const { validation: checked, ...saved } = await api.uploadPdf(f, sent)
+      setValidation(checked); setPdf(saved); putPdf(saved); setPhase('stored')
+      setName(n => n.trim() || saved.title)
+      toast({ kind: 'success', title: 'PDF saved', body: `${saved.title} is in Saved PDFs and ready to backtest.` }, true)
+    } catch (e) {
+      setValidation((e instanceof ApiError && (e.details as { validation?: FileValidation } | undefined)?.validation) || null)
+      fail(e); setPhase('rejected')
+    }
   }
-  const reset = () => { picked.current = null; setValidation(null); setName(''); setDesc(''); setFile(null); setPhase('idle'); setRules([]); setFound([]); setSid(null); setInfo(null); setError(null); setFileErr(null); if (inputRef.current) inputRef.current.value = '' }
+  const reset = () => { setPdf(null); setValidation(null); setName(''); setDesc(''); setFile(null); setPhase('idle'); setRules([]); setFound([]); setSid(null); setInfo(null); setError(null); setFileErr(null); if (inputRef.current) inputRef.current.value = '' }
   const fail = (e: unknown) => setError(e instanceof ApiError ? e.message : 'Something went wrong.')
 
-  const process = async () => {
-    if (!file || !name.trim()) { toast({ kind: 'error', title: 'Give the strategy a name first' }); return }
-    setError(null)
+  // Name, category and description are saved with the PDF as they are edited, also when they were typed during the upload.
+  useEffect(() => {
+    if (phase !== 'stored' || !pdf) return
+    const now = { title: name.trim() || pdf.title, description: desc.trim(), category: cat }
+    if (now.title === pdf.title && now.description === pdf.description && now.category === pdf.category) return
+    const t = setTimeout(() => { api.patchPdf(pdf.id, now).then(p => { setPdf(p); putPdf(p) }).catch(fail) }, 600)
+    return () => clearTimeout(t)
+  }, [phase, pdf, name, desc, cat, putPdf])
+  useEffect(() => { if (phase === 'stored') card.current?.scrollIntoView({ block: 'nearest' }) }, [phase])
+
+  /** The optional review: reads the rules into editable cards and saves them to My Strategies. */
+  const extract = async (from: SavedPdf) => {
+    setError(null); setPhase('extracting')
     try {
-      setPhase('uploading')
       let id = sid
-      if (!id) { id = (await api.uploadStrategy(file, { name: name.trim(), description: desc, category: cat })).strategy.id; setSid(id) }
-      setPhase('extracting')
+      if (!id) { id = (await api.strategyFromPdf(from.id)).strategy.id; setSid(id) }
       const r = await api.extract(id)
       const several = r.strategies && r.strategies.length > 1 ? r.strategies : []
       setFound(several); if (several.length) { setSid(several[0].id); setName(several[0].name) }
       setRules(r.rules); setInfo({ model: r.model, warnings: r.warnings }); setPhase('review'); refreshLive()
       toast({ kind: 'success', title: several.length ? `${several.length} strategies found` : `${r.rules.length} rule(s) extracted`, body: several.length ? 'Each is saved separately. Confirm them all at once, or one by one.' : 'Review them carefully before confirming.' }, true)
-    } catch (e) { fail(e); setPhase('ready') }
+    } catch (e) { fail(e); setPhase('stored'); refreshLive() }
   }
+  // "Extract Rules" on a saved PDF opens this page with that PDF. The state is cleared, so reloading the page does not extract again.
+  const started = useRef<SavedPdf | null>(null)
+  useEffect(() => {
+    const from = (state as { extract?: SavedPdf } | null)?.extract
+    if (!from || started.current === from) return
+    started.current = from
+    nav('/upload', { replace: true, state: null })
+    setPdf(from); setFile({ name: from.filename, size: from.pdf_size_bytes ?? 0 }); setName(from.title); setDesc(from.description); setCat(from.category)
+    void extract(from)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state])
   /** Keeps the edits of the strategy on screen and shows another one from the same document. */
   const open = (next: ExtractedStrategy & { confirmed?: boolean }) => {
     if (next.id === sid) return
@@ -215,25 +246,38 @@ export default function UploadStrategy() {
   }
   const askAll = () => (flagged.length ? setChecking(true) : confirmAll())
   const ack = useCallback((i: number, b: boolean) => setRules(x => x.map((r, k) => (k === i ? { ...r, user_acknowledged: b } : r))), [])
-  const stepIdx = phase === 'idle' || phase === 'ready' || phase === 'uploading' ? 0 : phase === 'extracting' ? 1 : phase === 'review' ? 2 : 3
+  const reviewing = phase === 'extracting' || phase === 'review' || phase === 'saved'
   const unreviewed = rules.filter(needsReview).length
 
   const confirmAllButton = <button className="btn-primary w-full sm:w-auto" disabled={saving} onClick={askAll}>{saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}Confirm & Save All ({remaining.length} Strategies)</button>
   const pending = { status: 'pending' as const }
   const checks: { label: string; value: string; status: 'pass' | 'warn' | 'fail' | 'pending' }[] = !file ? [] : [
-    ...(validation?.checks ?? ['File format', 'File size', 'Page count', 'Selectable text', 'Status'].map(label => ({ label, value: error ? 'Not checked' : 'Checking…', ...pending }))),
-    { label: 'Rule extraction', value: phase === 'extracting' ? 'Running…' : info ? `Complete (${info.model})` : 'Not started', status: info ? 'pass' : 'pending' },
+    ...(validation?.checks ?? ['File format', 'File size', 'Page count', 'Selectable text', 'Status'].map(label => ({ label, value: phase === 'uploading' ? 'Checking…' : 'Not checked', ...pending }))),
+    { label: 'Rule extraction', value: phase === 'extracting' ? 'Running…' : info ? `Complete (${info.model})` : 'Optional', status: info ? 'pass' : 'pending' },
   ]
 
   return (
     <div>
       {phase === 'idle' && <Hero />}
-      <PageHeader as={phase === 'idle' ? 'h2' : 'h1'} eyebrow="Module 01 / Strategy intake" title="Upload Strategy" sub="Upload a PDF of your rules. The text is extracted and converted to structured rules for you to review. Nothing is used until you confirm it." />
-      <Stepper current={phase === 'saved' ? steps.length : stepIdx} />
+      <PageHeader as={phase === 'idle' ? 'h2' : 'h1'} eyebrow="Module 01 / Strategy intake" title="Upload Strategy" sub="Upload a PDF of your rules. It is saved at once and can be backtested straight away. Reviewing the rules first is optional." />
+      {reviewing ? <Stepper steps={REVIEW} current={phase === 'extracting' ? 1 : phase === 'review' ? 2 : REVIEW.length} /> : <Stepper steps={DIRECT} current={phase === 'stored' ? 1 : 0} />}
       {error && <div role="alert" className="mb-4 flex items-start gap-2 rounded-md border border-down/30 bg-down/10 p-3.5 text-[13px] text-down"><AlertTriangle size={16} className="mt-0.5 shrink-0" /><div className="flex-1">{error}</div><button onClick={() => setError(null)} aria-label="Dismiss"><X size={14} /></button></div>}
 
+      {phase === 'stored' && pdf && (
+        <div ref={card} className="mb-6 flex scroll-mt-24 flex-col gap-4 rounded-lg border border-brand/30 bg-brand/[0.07] p-5 lg:flex-row lg:items-center">
+          <div className="flex min-w-0 flex-1 items-start gap-3.5">
+            <CheckCircle2 size={22} className="mt-0.5 shrink-0 text-brand" />
+            <div className="min-w-0" role="status"><h3 className="truncate text-[15px] font-semibold" title={pdf.title}>{pdf.title}</h3><p className="mt-1 text-[13px] leading-relaxed text-mute">Saved to <Link to="/strategies?tab=pdfs" className="text-brand underline underline-offset-2">Saved PDFs</Link>. You can test it now, without reviewing any rules.</p></div>
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Link to={`/backtest?pdfId=${pdf.id}`} className="btn-primary !px-5 !py-2.5"><Play size={15} />Run Backtest on this PDF</Link>
+            <button className="btn-ghost !py-2.5" onClick={() => void extract(pdf)}><ScanText size={15} />Extract Rules (Optional)</button>
+          </div>
+        </div>
+      )}
+
       <div className="grid gap-6 xl:grid-cols-5">
-        <div className="space-y-6 xl:col-span-2">
+        <div className="min-w-0 space-y-6 xl:col-span-2">
           <Card>
             <CardHeader eyebrow="Source" title="Strategy document" sub={`PDF, DOCX or TXT · max ${MAX_MB} MB · must contain selectable text`} />
             <AnimatePresence mode="wait">
@@ -255,13 +299,13 @@ export default function UploadStrategy() {
                   <div className="well flex items-center gap-3.5 p-3.5">
                     <div className="flex h-11 w-9 shrink-0 items-center justify-center rounded border border-brand/25 bg-brand/[0.07] text-brand"><FileText size={18} /></div>
                     <div className="min-w-0 flex-1"><div className="truncate text-[13px] font-semibold" title={file.name}>{file.name}</div><div className="num mt-1 text-[11px] text-mute">{[file.name.split('.').pop()?.toUpperCase(), sz(file.size), validation?.pageCount ? `${validation.pageCount} page${validation.pageCount === 1 ? '' : 's'}` : null].filter(Boolean).join(' / ')}</div></div>
-                    {phase === 'uploading' || phase === 'extracting' ? <Loader2 size={18} className="animate-spin text-brand" /> : <CheckCircle2 size={18} className="shrink-0 text-brand" />}
+                    {phase === 'uploading' || phase === 'extracting' ? <Loader2 size={18} className="animate-spin text-brand" /> : phase === 'rejected' ? <AlertTriangle size={18} className="shrink-0 text-down" /> : <CheckCircle2 size={18} className="shrink-0 text-brand" />}
                   </div>
                   {(phase === 'uploading' || phase === 'extracting') && <div className="mt-3"><div className="mb-2 text-xs text-mute">{phase === 'uploading' ? 'Checking and saving the file…' : 'Extracting rules with AI (usually a few seconds)…'}</div><ProgressBar value={phase === 'uploading' ? 35 : 80} /></div>}
-                  {(phase === 'ready' || phase === 'review' || phase === 'saved') && (
+                  {(phase === 'rejected' || phase === 'stored' || phase === 'review' || phase === 'saved') && (
                     <div className="mt-3 flex gap-2">
                       <button className="btn-ghost flex-1 !text-xs" onClick={() => { reset(); setTimeout(() => inputRef.current?.click(), 0) }}><RefreshCw size={13} />Replace</button>
-                      <button className="btn-ghost flex-1 !text-xs hover:!text-down" onClick={() => { reset(); toast({ kind: 'info', title: 'Selection cleared', body: sid ? 'The uploaded strategy remains in My Strategies.' : undefined }) }}><X size={13} />Remove</button>
+                      <button className="btn-ghost flex-1 !text-xs hover:!text-down" onClick={() => { reset(); toast({ kind: 'info', title: 'Selection cleared', body: pdf ? 'The PDF stays in Saved PDFs.' : undefined }) }}><X size={13} />Remove</button>
                     </div>
                   )}
                 </motion.div>
@@ -270,12 +314,12 @@ export default function UploadStrategy() {
           </Card>
 
           <Card>
-            <CardHeader eyebrow="Metadata" title="Strategy details" />
+            <CardHeader eyebrow="Metadata" title="Name & category" />
             <div className="space-y-4">
               <Field label="Strategy name"><input className="input" value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Quality Value Screen" disabled={phase === 'saved'} maxLength={160} /></Field>
               <Select label="Category" value={cat} onChange={setCat} options={CATEGORIES} />
               <Field label="Description"><textarea className="input min-h-[70px] resize-y" value={desc} onChange={e => setDesc(e.target.value)} placeholder="What is this strategy trying to capture?" disabled={phase === 'saved'} maxLength={2000} /></Field>
-              {phase === 'ready' && <button className="btn-primary w-full" disabled={validation?.ok === false} onClick={process}><ScanText size={16} />Upload & extract rules</button>}
+              {!reviewing && <p className="text-[11px] leading-relaxed text-mute">Optional. Without a name, the file name is used. Changes after the upload are saved automatically.</p>}
             </div>
           </Card>
 
@@ -289,12 +333,12 @@ export default function UploadStrategy() {
           </Card>
         </div>
 
-        <div className="xl:col-span-3">
+        <div className="min-w-0 xl:col-span-3">
           <Card className="min-h-[420px]">
-            <CardHeader eyebrow="Rule book" title="Extracted rules" sub={rules.length ? `${rules.length} rules · edit, delete or acknowledge before confirming` : 'Rules appear here after extraction'}
+            <CardHeader eyebrow="Rule book" title={reviewing ? 'Extracted rules' : 'Rule review (optional)'} sub={rules.length ? `${rules.length} rules · edit, delete or acknowledge before confirming` : 'Only needed if you want to inspect or edit the rules'}
               right={phase === 'review' && <button className="btn-ghost !text-xs" onClick={() => setAdding(blankRule())}><Plus size={14} />Add rule</button>} />
             {phase === 'extracting' && <div className="grid gap-3 sm:grid-cols-2">{[0, 1, 2, 3].map(i => <div key={i} className="surface space-y-2 p-4"><div className="skeleton h-4 w-1/3" /><div className="skeleton h-5 w-2/3" /><div className="skeleton h-12" /></div>)}</div>}
-            {(phase === 'idle' || phase === 'ready' || phase === 'uploading') && <EmptyState icon={<ScanText size={26} />} title="No rules yet" body="Upload a PDF and the rules found in it will appear here as editable cards." />}
+            {!reviewing && <EmptyState icon={<ScanText size={26} />} title="No review needed" body="A saved PDF can be backtested as it is. To check how its rules are read, or to change them, choose Extract Rules after the upload." />}
             {(phase === 'review' || phase === 'saved') && (<>
               {found.length > 1 && (
                 <div className="mb-4">

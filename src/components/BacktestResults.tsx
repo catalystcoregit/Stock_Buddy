@@ -206,6 +206,7 @@ const Summary = memo(function Summary({ result }: { result: BacktestResult }) {
         <MetricCard label="Total fees" value={compactInr(m.totalFees)} icon={<Coins size={14} />} sub="commission, both sides" />
       </div>
       <div className="well space-y-2 p-4 text-xs leading-relaxed text-mute"><div>Data: <span className="text-ink">{result.data.source}</span> · retrieved <span className="num text-ink">{new Date(result.data.fetchedAt).toLocaleString()}</span> · <span className="num text-ink">{result.data.bars}</span> bars, <span className="num">{fmtDate(result.data.firstBar)}</span> to <span className="num">{fmtDate(result.data.lastBar)}</span> · fees paid <span className="num text-ink">{inr(result.metrics.totalFees)}</span></div>
+        {result.source === 'pdf' && <p className="text-ink">The rules were read from the PDF automatically and nobody has reviewed them. Compare the list below with your document.</p>}
         {result.usedRules.length > 0 && <div className="flex flex-wrap items-center gap-1.5"><span className="mr-1">Rules used:</span>{result.usedRules.map(r => <code key={r} className="rounded-sm border border-hair bg-elev/40 px-1.5 py-0.5 text-[11px] text-ink">{r}</code>)}</div>}
         {result.warnings.map(w => <div key={w} className="flex gap-1.5 text-warn"><AlertTriangle size={13} className="mt-0.5 shrink-0" />{w}</div>)}</div>
 

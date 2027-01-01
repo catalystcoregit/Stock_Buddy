@@ -31,12 +31,12 @@ export function Privacy() {
       <Part title="Services that process data"><ul>
         <li><b>Supabase</b> stores accounts, documents, rules and results, in its Mumbai region.</li>
         <li><b>Vercel</b> hosts the site and its server, and keeps short-lived technical logs.</li>
-        <li><b>Groq</b> receives the text of a document when you extract its rules. Do not upload documents that you are not allowed to share with such a service.</li>
+        <li><b>Groq</b> receives the text of a document when you extract its rules, and when you run the first backtest on a saved PDF. Do not upload documents that you are not allowed to share with such a service.</li>
         <li><b>Yahoo Finance</b> receives the stock symbols and dates you look up, sent from our server without your name or email.</li>
         <li><b>Google Fonts</b> delivers the typefaces, so Google sees your IP address when the page loads.</li>
       </ul></Part>
       <Part title="Who can see your work"><p>Database rules limit strategies, rules, documents and backtests to the account that created them. People who administer the service can access the database when they need to maintain it.</p></Part>
-      <Part title="Deleting your data"><p>Deleting a strategy in My Strategies permanently removes it with its rules and backtests. Its stored document is removed too, once no copy of the strategy uses it. To have your whole account deleted, ask through the <Contact />. That page is public, so do not post personal details there.</p></Part>
+      <Part title="Deleting your data"><p>Deleting a strategy in My Strategies permanently removes it with its rules and backtests. Its stored document is removed too, once no copy of the strategy uses it. Deleting a saved PDF removes the file, its text and the backtests run directly on it. To have your whole account deleted, ask through the <Contact />. That page is public, so do not post personal details there.</p></Part>
       <Part title="Changes"><p>If this policy changes, the new version and its date appear on this page.</p></Part>
     </Page>
   )
@@ -51,7 +51,7 @@ export function Terms() {
         <li>Past results, simulated or real, do not predict future results.</li>
         <li>Tests use daily prices only. Intraday rules cannot be tested reliably.</li>
         <li>Prices come from Yahoo Finance. They are unofficial and may be late, incomplete or wrong. They are adjusted for splits but not dividends.</li>
-        <li>Rules are read by an AI model that makes mistakes. Compare every rule with your document before you confirm it.</li>
+        <li>Rules are read by an AI model that makes mistakes. Compare every rule with your document before you confirm it. A backtest run directly on a saved PDF uses the rules as the AI read them, without a review.</li>
       </ul></Part>
       <Part title="Your account"><p>Give accurate details, keep your password private, and use the service lawfully. Do not try to reach other people's data, overload the service or get around its limits. Accounts that do so can be closed.</p></Part>
       <Part title="Your documents"><p>Your documents stay yours. Upload only what you have the right to use. You allow us to store and process them only to provide the service to you.</p></Part>
@@ -75,9 +75,9 @@ export function PublicLegal({ page }: { page: 'privacy' | 'terms' }) {
 export function Help() {
   return (
     <Page title="Getting started" sub="From a written strategy to a tested one in four steps.">
-      <Part title="1. Upload a strategy"><p>Open <Link to="/upload" className="text-brand underline underline-offset-2">Upload Strategy</Link> and choose a PDF, DOCX or TXT file of up to 10 MB and 200 pages. The text must be selectable: scans and photos cannot be read. Then select <b>Upload & extract rules</b>.</p></Part>
-      <Part title="2. Check the rules"><p>Compare each card with the quote from your document. Edit what is wrong, delete what does not belong, and acknowledge the cards marked <b>Needs review</b>. Then select <b>Confirm rules</b>.</p></Part>
-      <Part title="3. Run a backtest"><p>In <Link to="/backtest" className="text-brand underline underline-offset-2">Backtesting</Link>, pick an NSE or BSE stock, a confirmed strategy and a period. Values marked <b>FROM PDF</b> come from your document and are locked. To change one, edit the strategy's rules.</p></Part>
+      <Part title="1. Upload a strategy"><p>Open <Link to="/upload" className="text-brand underline underline-offset-2">Upload Strategy</Link> and choose a PDF, DOCX or TXT file of up to 10 MB and 200 pages. The text must be selectable: scans and photos cannot be read. The file is saved to <b>Saved PDFs</b> at once, and <b>Run Backtest on this PDF</b> takes you straight to step 3.</p></Part>
+      <Part title="2. Check the rules (optional)"><p>Select <b>Extract Rules (Optional)</b> to see how the document was read. Compare each card with the quote from your document. Edit what is wrong, delete what does not belong, and acknowledge the cards marked <b>Needs review</b>. Then select <b>Confirm rules</b>. The result is saved under <b>Extracted Strategies</b> in My Strategies.</p></Part>
+      <Part title="3. Run a backtest"><p>In <Link to="/backtest" className="text-brand underline underline-offset-2">Backtesting</Link>, pick an NSE or BSE stock, a saved PDF or a confirmed strategy, and a period. The first backtest of a PDF reads its rules with AI, which takes a few seconds longer. Nobody has reviewed those rules, so compare the <b>Rules used</b> list in the result with your document. Values marked <b>FROM PDF</b> come from your document and are locked. To change one, edit the strategy's rules.</p></Part>
       <Part title="4. Read the result"><p>Look at net P&L and drawdown together with the number of trades. Fewer than 30 trades is too few to rely on a win rate. Read the warnings above the charts: they list any rule that could not be tested.</p></Part>
       <Part title="Writing documents that extract well"><ul>
         <li>Put one condition in each sentence, such as “14-day RSI is below 30”.</li>

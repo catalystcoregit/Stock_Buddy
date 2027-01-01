@@ -63,6 +63,7 @@ Open http://localhost:3000/#/upload. API reference: http://127.0.0.1:8000/docs. 
 - NSE/BSE prices come from Yahoo Finance through `yfinance`, with no key. `RELIANCE` on the NSE is `RELIANCE.NS`, on the BSE `RELIANCE.BO`. The data is unofficial,
   can be delayed, is adjusted for splits but not dividends, and Yahoo can rate-limit requests. Common stocks are listed in `backend/services/symbols.py`; other searches ask Yahoo.
 - Run `supabase/migrations/20261226000000_quantora_backend.sql` in the Supabase SQL editor to allow the Momentum and Mean Reversion categories and `.docx`/`.txt` uploads.
+- Run `supabase/migrations/20270102000000_saved_pdfs.sql` for Saved PDFs and direct backtests (`/api/pdfs`, and `pdfId` on `/api/backtest/run`). Apply it before deploying the code that uses it.
 - Run `supabase/migrations/20270101000000_phase1_hardening.sql` to close two helper functions to API callers and tie paper positions to the owner's own strategies.
 - Check that one account cannot reach another's data with `supabase/tests/run_isolation.sh`. It starts a temporary local Postgres and never touches a real project.
 

@@ -41,6 +41,11 @@ export interface LiveStrategy {
 /** Trade parameters saved with a strategy. null = the document does not define it. */
 export interface StrategyParams { targetPct: number | null; stopLossPct: number | null; maxHoldingDays: number | null; conflictResolution: 'stop_first' | 'target_first' | null; exitBasis: 'close' | 'intraday' }
 export interface ConfirmedStrategy { id: string; name: string; category: string; pdf_filename: string | null; rule_count: number; params: StrategyParams }
+/** A document kept as it was uploaded. `strategies` is null until its trading logic has been read, which happens before its first backtest. */
+export interface SavedPdf {
+  id: string; title: string; filename: string; category: string; description: string; storage_path: string | null; pdf_size_bytes: number | null; page_count: number | null; created_at: string; updated_at: string
+  strategies: { name: string; rule_count: number; params: StrategyParams; testable: boolean }[] | null
+}
 export interface FileValidation { ok: boolean; kind: string; sizeBytes: number; pageCount: number | null; textChars: number; message: string | null; warnings: string[]; checks: { key: string; label: string; value: string; status: 'pass' | 'warn' | 'fail' }[] }
 export interface LivePrice { symbol: string; exchange: string | null; name: string | null; currency: string | null; price: number; previousClose: number | null; change: number | null; percentChange: number | null; isMarketOpen: boolean | null; asOf: string | null; source: string; fetchedAt: string }
 export interface Health { ok: boolean; database: 'supabase' | 'sqlite'; services: Record<'groq' | 'marketData' | 'deltaExchange' | 'backtestHistory', { configured: boolean }> }
@@ -62,17 +67,18 @@ export interface MlReport {
   model?: string; method?: string; trainSamples?: number; testSamples?: number; trainPeriod?: [string, string]; testPeriod?: [string, string]; topFeatures?: { name: string; importance: number }[]
 }
 export interface BacktestResult {
-  jobId: string | null; strategy: { id: string; name: string }; stock: { symbol: string; exchange: string; name: string | null; currency: string | null }
+  jobId: string | null; strategy: { id: string; name: string }; source?: 'pdf' | 'strategy'; stock: { symbol: string; exchange: string; name: string | null; currency: string | null }
   params: { start: string; end: string; initialCapital: number; positionPct: number; targetPct: number; stopPct: number; maxHoldDays: number | null; commissionPct: number; slippagePct: number; ambiguousBar: 'stop' | 'target'; exitBasis: 'close' | 'intraday' }
   metrics: BtMetrics; ml: MlReport; trades: BtTradeRow[]; equity: { date: string; equity: number }[]; drawdown: { date: string; drawdown: number; drawdownPct: number }[]
   monthlyReturns: { month: string; ret: number; pnl: number }[]; prices: { date: string; close: number }[]
   warnings: string[]; usedRules: string[]; skippedRules: string[]
   data: { source: string; fetchedAt: string; firstBar: string; lastBar: string; bars: number; warmupBars: number }; disclaimer: string
 }
-export interface BacktestRequest { strategyId: string; symbol: string; exchange: string; start: string; end: string; initialCapital: number; positionPct: number; targetPct: number; stopPct: number; maxHoldDays: number | null; commissionPct: number; slippagePct: number; ambiguousBar: 'stop' | 'target' }
+/** Tests a confirmed strategy or a saved PDF: give `strategyId` or `pdfId`, never both. */
+export interface BacktestRequest { strategyId?: string; pdfId?: string; pdfStrategy?: number; symbol: string; exchange: string; start: string; end: string; initialCapital: number; positionPct: number; targetPct: number; stopPct: number; maxHoldDays: number | null; commissionPct: number; slippagePct: number; ambiguousBar: 'stop' | 'target' }
 
 /** One saved backtest, without its trades. */
-export interface BacktestSummary { id: string; strategyId: string; strategyName: string | null; symbol: string | null; exchange: string | null; params: Partial<BacktestResult['params']>; metrics: Partial<BtMetrics>; createdAt: string }
+export interface BacktestSummary { id: string; strategyId: string | null; pdfId?: string | null; strategyName: string | null; symbol: string | null; exchange: string | null; params: Partial<BacktestResult['params']>; metrics: Partial<BtMetrics>; createdAt: string }
 
 export interface PaperPosition {
   id: string; status: 'open' | 'closed'; entry_date: string; entry_price: number; quantity: number; entry_fee: number; target_pct: number | null; stop_pct: number | null
@@ -103,14 +109,22 @@ export const api = {
   livePrice: (symbol: string, exchange?: string) => py<LivePrice>(`/stocks/live/${encodeURIComponent(symbol)}${exchange ? `?exchange=${encodeURIComponent(exchange)}` : ''}`),
 
   // Module 1: Upload Strategy
-  validateFile: async (file: File) => py<FileValidation>('/strategies/validate', { method: 'POST', body: await uploadForm(file) }),
-  uploadStrategy: async (file: File, meta: { name: string; description: string; category: string }) => py<{ strategy: LiveStrategy; validation: FileValidation }>('/strategies', { method: 'POST', body: await uploadForm(file, meta) }),
   /** A document can hold several strategies. The first one is the uploaded strategy; the others were saved as strategies of their own. */
   extract: (id: string) => py<{ rules: ServerRule[]; strategies?: ExtractedStrategy[]; pageCount: number | null; warnings: string[]; model: string }>(`/strategies/${id}/extract`, { method: 'POST' }),
   saveRules: (id: string, rules: ServerRule[], confirm: boolean) => py<{ rules: ServerRule[]; confirmed: boolean; status: LiveStrategy['status'] }>(`/strategies/${id}/rules`, json('PUT', { rules, confirm })),
 
   /** Confirms every strategy of a document at once. `failed` lists the ones that still need work. */
   confirmBatch: (strategies: { id: string; name?: string; description?: string; category?: string; rules?: ServerRule[] }[]) => py<BatchResult>('/strategies/confirm-batch', json('POST', { strategies })),
+
+  // Saved PDFs: stored as they are, no extraction needed
+  uploadPdf: async (file: File, meta: { title: string; description: string; category: string }) => py<SavedPdf & { validation: FileValidation }>('/pdfs/upload', { method: 'POST', body: await uploadForm(file, meta) }),
+  pdfs: () => py<{ pdfs: SavedPdf[] }>('/pdfs'),
+  patchPdf: (id: string, p: Partial<{ title: string; description: string; category: string }>) => py<SavedPdf>(`/pdfs/${id}`, json('PATCH', p)),
+  deletePdf: (id: string) => py<{ ok: true }>(`/pdfs/${id}`, { method: 'DELETE' }),
+  /** Reads the trading logic once; the server keeps it, so every later call and backtest is immediate. */
+  preparePdf: (id: string) => py<SavedPdf>(`/pdfs/${id}/prepare`, { method: 'POST' }),
+  /** Starts the optional rule review: creates the strategy that `extract` then fills. */
+  strategyFromPdf: (id: string) => py<{ strategy: LiveStrategy }>(`/pdfs/${id}/strategy`, { method: 'POST' }),
 
   // Module 2: My Strategies
   strategies: () => py<{ strategies: LiveStrategy[] }>('/strategies'),
@@ -122,7 +136,7 @@ export const api = {
   // Module 3: Backtesting
   confirmedStrategies: () => py<{ strategies: ConfirmedStrategy[] }>('/strategies/confirmed'),
   backtests: () => py<{ backtests: BacktestSummary[] }>('/backtests'),
-  backtest: (b: BacktestRequest) => py<BacktestResult>('/backtests', json('POST', b)),
+  backtest: (b: BacktestRequest) => py<BacktestResult>('/backtest/run', json('POST', b)),
 
   // Coming Soon pages (Node API)
   prices: (ex: string, sym: string, start: string, end: string) => node<{ stock: { symbol: string; exchange: string; name: string | null; currency: string | null }; candles: Candle[]; source: string; fetchedAt: string; fromCache: boolean; gaps: unknown[] }>(`/stocks/${ex}/${sym}/prices?start=${start}&end=${end}`),

@@ -17,9 +17,10 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
 from config import ApiError, get_settings
-from database import Repository, SqliteRepository, SupabaseRepository, safe_name, verify_user
-from models import BacktestRequest, Category, ConfirmBatch, ConfirmItem, Rule, SaveRules, StrategyPatch, clean_text
+from database import Repository, SqliteRepository, SupabaseRepository, safe_name, source_name, verify_user
+from models import BacktestRequest, Category, ConfirmBatch, ConfirmItem, PdfPatch, Rule, SaveRules, StrategyPatch, clean_text
 from services.backtest_engine import Params, build_signals, run_backtest, to_bars
+from services.direct_pdf import compile_strategies, has_testable_entry, is_current, reading_notes
 from services.documents import MAX_BYTES, MIME, parse_document, tagged_pages, validation_report
 from services.groq_extractor import Strategy, extract_strategies
 from services.ml_model import score_trades
@@ -346,6 +347,121 @@ def delete_strategy(repo: Repo, sid: str) -> dict[str, bool]:
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- saved PDFs: stored as they are, backtested directly
+def _saved_pdf(repo: Repository, pid: str) -> dict[str, Any]:
+    try:
+        uuid.UUID(pid)
+    except ValueError as exc:
+        raise ApiError(400, "BAD_ID", "Invalid PDF id.") from exc
+    found = repo.get_pdf(pid)
+    if not found:
+        raise ApiError(404, "NOT_FOUND", "Saved PDF not found.")
+    return found
+
+
+def _pdf_view(row: dict[str, Any]) -> dict[str, Any]:
+    """`strategies` is null until the PDF has been read for its first backtest."""
+    compiled = row.get("compiled")
+    strategies = None
+    if is_current(compiled):
+        read = [(s["name"], _rules({"extracted_rules": s["rules"]})) for s in compiled["strategies"]]
+        strategies = [{"name": name, "rule_count": len(rules), "params": strategy_params(rules), "testable": has_testable_entry(rules)} for name, rules in read]
+    return {**{k: row.get(k) for k in ("id", "title", "filename", "category", "description", "storage_path", "pdf_size_bytes", "page_count", "created_at", "updated_at")}, "strategies": strategies}
+
+
+def _pdf_file(repo: Repository, row: dict[str, Any]) -> bytes:
+    if not row.get("storage_path"):
+        raise ApiError(400, "NO_FILE", "This PDF has no stored file.")
+    return repo.get_file(row["storage_path"])
+
+
+def _compiled(repo: Repository, row: dict[str, Any]) -> dict[str, Any]:
+    """The trading logic of a saved PDF: the stored copy, or read from the file in storage now and then stored."""
+    if is_current(row.get("compiled")):
+        return row["compiled"]
+    settings = get_settings()
+    doc = parse_document(row["filename"], _pdf_file(repo, row))
+    if doc.problem:
+        raise doc.problem
+    found, warnings = extract_strategies(tagged_pages(doc), settings)
+    compiled = compile_strategies(found, doc.warnings + warnings, settings, row["title"])
+    try:
+        repo.update_pdf(row["id"], {"compiled": compiled})
+    except ApiError as exc:  # it only has to be read again next time
+        log.warning("Compiled PDF not stored: %s", exc.message)
+    return compiled
+
+
+@app.post("/api/pdfs/upload", status_code=201)
+def upload_pdf(repo: Repo, file: Annotated[Optional[UploadFile], File()] = None, storage_path: Annotated[Optional[str], Form(max_length=300)] = None,
+               title: Annotated[str, Form(max_length=160)] = "", category: Annotated[Category, Form()] = "Hybrid",
+               description: Annotated[str, Form(max_length=2000)] = "") -> dict[str, Any]:
+    """Checks the document and saves it straight away. Nothing is extracted here."""
+    filename, data = _incoming(repo, file, storage_path)
+    filename = clean_text(filename)[-200:]
+    doc = parse_document(filename, data)
+    if doc.problem:
+        raise ApiError(doc.problem.status, doc.problem.code, doc.problem.message, {"validation": validation_report(doc)})
+    title = clean_text(title).strip() or re.sub(r"[-_\s]+", " ", filename.rsplit(".", 1)[0]).strip()[:160] or "Untitled PDF"
+    row = repo.create_pdf({"title": title, "category": category, "description": clean_text(description).strip(), "filename": filename, "pdf_size_bytes": len(data),
+                           "page_count": doc.page_count})
+    path = f"{repo.user_id}/{row['id']}/{safe_name(filename)}"
+    try:
+        repo.put_file(path, data, MIME[doc.kind])
+        row = repo.update_pdf(row["id"], {"storage_path": path}) or row
+    except ApiError:
+        repo.delete_pdf(row["id"])
+        raise
+    return {**_pdf_view(row), "validation": validation_report(doc)}
+
+
+@app.get("/api/pdfs")
+def list_pdfs(repo: Repo) -> dict[str, Any]:
+    return {"pdfs": [_pdf_view(r) for r in repo.list_pdfs()]}
+
+
+@app.patch("/api/pdfs/{pid}")
+def patch_pdf(repo: Repo, pid: str, body: PdfPatch) -> dict[str, Any]:
+    row, patch = _saved_pdf(repo, pid), body.model_dump(exclude_none=True)
+    return _pdf_view((repo.update_pdf(pid, patch) if patch else row) or row)
+
+
+@app.delete("/api/pdfs/{pid}")
+def delete_pdf(repo: Repo, pid: str) -> dict[str, bool]:
+    row = _saved_pdf(repo, pid)
+    repo.delete_pdf(pid)
+    if row.get("storage_path"):
+        try:
+            repo.delete_file(row["storage_path"])
+        except ApiError as exc:
+            log.warning("Could not remove the stored file of PDF %s: %s", pid, exc.message)
+    return {"ok": True}
+
+
+@app.post("/api/pdfs/{pid}/prepare")
+def prepare_pdf(repo: Repo, pid: str) -> dict[str, Any]:
+    """Reads the trading logic ahead of the first backtest. Running a backtest does the same when this was not called."""
+    row = _saved_pdf(repo, pid)
+    return _pdf_view({**row, "compiled": _compiled(repo, row)})
+
+
+@app.post("/api/pdfs/{pid}/strategy", status_code=201)
+def strategy_from_pdf(repo: Repo, pid: str) -> dict[str, Any]:
+    """Starts the optional review: a new strategy with its own copy of the file, ready for /api/strategies/{id}/extract."""
+    pdf = _saved_pdf(repo, pid)
+    data = _pdf_file(repo, pdf)
+    row = repo.create_strategy({"name": pdf["title"], "description": pdf["description"], "category": pdf["category"], "pdf_filename": pdf["filename"],
+                                "pdf_size_bytes": pdf["pdf_size_bytes"], "page_count": pdf["page_count"], "status": "uploaded"})
+    path = f"{repo.user_id}/{row['id']}/{safe_name(pdf['filename'])}"
+    try:
+        repo.put_file(path, data, MIME[pdf["filename"].rsplit(".", 1)[-1].lower()])
+        row = repo.update_strategy(row["id"], {"pdf_path": path}) or row
+    except ApiError:
+        repo.delete_strategy(row["id"])
+        raise
+    return {"strategy": _summary(row)}
+
+
 # ---------------------------------------------------------------- stocks
 Symbol = Annotated[str, Path(pattern=r"^[A-Za-z0-9.&_-]{1,30}$")]
 
@@ -361,22 +477,48 @@ def live_price(_: Repo, market: Market, symbol: Symbol, exchange: Annotated[Opti
 
 
 # ---------------------------------------------------------------- module 3: backtesting
+@app.post("/api/backtest/run")
 @app.post("/api/backtests")
 def create_backtest(repo: Repo, market: Market, req: BacktestRequest) -> dict[str, Any]:
-    row = _strategy(repo, req.strategy_id)
-    if row["status"] != "confirmed":
-        raise ApiError(409, "NOT_CONFIRMED", "Confirm this strategy's rules before backtesting it.")
-    rules, saved = _rules(row), strategy_params(_rules(row))
-    target = req.target_pct if req.target_pct is not None else saved["targetPct"]
-    stop = req.stop_pct if req.stop_pct is not None else saved["stopLossPct"]
+    """Tests a confirmed strategy (`strategyId`) or a saved PDF (`pdfId`)."""
+    warnings: list[str] = []
+    target, stop, hold, conflict = req.target_pct, req.stop_pct, req.max_hold_days, req.ambiguous_bar
+    part: Optional[str] = None  # the strategy's name, when a PDF holds several
+    if req.pdf_id:
+        row = _saved_pdf(repo, req.pdf_id)
+        compiled = _compiled(repo, row)
+        found = compiled["strategies"]
+        index = req.pdf_strategy if req.pdf_strategy is not None else next((i for i, s in enumerate(found) if has_testable_entry(_rules({"extracted_rules": s["rules"]}))), 0)
+        if index >= len(found):
+            raise ApiError(400, "BAD_STRATEGY", "This PDF does not hold that many strategies. Choose the strategy again.")
+        chosen = found[index]
+        rules = _rules({"extracted_rules": chosen["rules"]})
+        if not has_testable_entry(rules):
+            raise ApiError(422, "NOT_TESTABLE", f"None of the entry rules of “{chosen['name']}” can be tested on daily prices. Use Extract Rules to see how the PDF was read and to correct it.")
+        saved = strategy_params(rules)
+        # The form may not know the document's values yet, so whatever the PDF states always wins over the form.
+        target, stop, hold = (own if own is not None else form for own, form in ((saved["targetPct"], target), (saved["stopLossPct"], stop), (saved["maxHoldingDays"], hold)))
+        conflict = ("target" if saved["conflictResolution"] == "target_first" else "stop") if saved["conflictResolution"] else conflict
+        if len(found) > 1:
+            part = chosen["name"]
+            warnings.append(f"This PDF holds {len(found)} strategies. This backtest tests only “{part}”.")
+        warnings += compiled.get("warnings") or []
+    else:
+        row = _strategy(repo, req.strategy_id or "")
+        if row["status"] != "confirmed":
+            raise ApiError(409, "NOT_CONFIRMED", "Confirm this strategy's rules before backtesting it.")
+        rules = _rules(row)
+        saved = strategy_params(rules)
+        target, stop, hold = (form if form is not None else own for own, form in ((saved["targetPct"], target), (saved["stopLossPct"], stop), (saved["maxHoldingDays"], hold)))
     if target is None or stop is None:
         raise ApiError(400, "MISSING_EXITS", "Enter a target and a stop-loss. This strategy does not define them.")
-    hold = req.max_hold_days if req.max_hold_days is not None else saved["maxHoldingDays"]
+    if req.pdf_id:
+        warnings += reading_notes(rules, saved, target, stop, hold)
     end = min(req.end, date.today())
     p = Params(
         start=req.start.isoformat(), end=end.isoformat(), initial_capital=req.initial_capital, position_pct=req.position_pct, target_pct=target, stop_pct=stop,
         max_hold=hold or None, commission_pct=req.commission_pct, slippage_pct=req.slippage_pct,
-        ambiguous_bar=req.ambiguous_bar or ("target" if saved["conflictResolution"] == "target_first" else "stop"), exit_basis=saved["exitBasis"],
+        ambiguous_bar=conflict or ("target" if saved["conflictResolution"] == "target_first" else "stop"), exit_basis=saved["exitBasis"],
     )
     symbol = req.symbol.upper()
     df, info = market.daily(symbol, req.exchange, req.start - timedelta(days=WARMUP_DAYS + ML_HISTORY_DAYS), end)
@@ -390,7 +532,6 @@ def create_backtest(repo: Repo, market: Market, req: BacktestRequest) -> dict[st
     for t in result["trades"]:
         del t["signalIndex"]
 
-    warnings: list[str] = []
     before = len(df) - len(inside)
     longest = max([x or 0 for r in rules for x in ((r.period or 0) + int(r.option("lag") or 0), (r.compare_period or 0) + int(r.option("ago") or 0))], default=0)
     if signals.skipped:
@@ -415,10 +556,11 @@ def create_backtest(repo: Repo, market: Market, req: BacktestRequest) -> dict[st
         warnings.append(f"Only {len(result['trades'])} trade(s): too few for the win rate to be reliable.")
 
     params = {"start": p.start, "end": p.end, "initialCapital": p.initial_capital, "positionPct": p.position_pct, "targetPct": target, "stopPct": stop, "maxHoldDays": p.max_hold,
-              "commissionPct": p.commission_pct, "slippagePct": p.slippage_pct, "ambiguousBar": p.ambiguous_bar, "exitBasis": p.exit_basis}
+              "commissionPct": p.commission_pct, "slippagePct": p.slippage_pct, "ambiguousBar": p.ambiguous_bar, "exitBasis": p.exit_basis,
+              **({"pdfStrategy": part} if part else {})}
     stock = {"symbol": symbol, "exchange": req.exchange, "name": None, "currency": info["currency"]}
     response = {
-        "jobId": None, "strategy": {"id": row["id"], "name": row["name"]}, "stock": stock, "params": params,
+        "jobId": None, "strategy": {"id": row["id"], "name": source_name(row["title"] if req.pdf_id else row["name"], params)}, "source": "pdf" if req.pdf_id else "strategy", "stock": stock, "params": params,
         "metrics": {**result["metrics"], "accuracy": ml["accuracy"]}, "ml": ml, "trades": result["trades"], "equity": result["equity"],
         "drawdown": result["drawdown"], "monthlyReturns": result["monthlyReturns"], "prices": result["prices"], "warnings": warnings,
         "usedRules": signals.used, "skippedRules": signals.skipped,
@@ -427,7 +569,7 @@ def create_backtest(repo: Repo, market: Market, req: BacktestRequest) -> dict[st
         "disclaimer": "Historical simulation only. Not live trading and not investment advice.",
     }
     try:
-        response["jobId"] = repo.save_backtest(row["id"], stock, params, response)
+        response["jobId"] = repo.save_backtest({"pdf_id" if req.pdf_id else "strategy_id": row["id"]}, stock, params, response)
     except ApiError as exc:
         log.warning("Backtest not saved: %s", exc.message)
         warnings.append(f"This result was not saved to your history. {exc.message}")

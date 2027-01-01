@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react'
 import { strategies as seed, type Strategy } from '../data/mock'
-import { api, type LiveStrategy, type SymbolHit } from '../lib/api'
+import { api, type LiveStrategy, type SavedPdf, type SymbolHit } from '../lib/api'
 import { useAuth } from './AuthContext'
 
 export interface Settings {
@@ -37,6 +37,16 @@ interface Ctx {
   liveLoading: boolean
   liveError: string | null
   refreshLive: () => Promise<void>
+  savedPdfs: SavedPdf[]
+  /** True until the list has been loaded once. */
+  pdfsLoading: boolean
+  pdfsError: string | null
+  refreshPdfs: () => Promise<void>
+  /** Adds a saved PDF to the list, or replaces it. */
+  putPdf: (p: SavedPdf) => void
+  /** The saved PDF chosen on the Backtesting page. Empty when a strategy is chosen. */
+  livePdfId: string
+  setLivePdfId: (id: string) => void
   selected: LiveStock | null
   selectLive: (s: LiveStock) => void
   liveStrategyId: string
@@ -83,7 +93,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [liveStrategies, setLive] = useState<LiveStrategy[]>([])
   const [liveLoading, setLiveLoading] = useState(false)
   const [liveError, setLiveError] = useState<string | null>(null)
-  const [liveStrategyId, setLiveStrategyId] = useState('')
+  const [liveStrategyId, setStrategyId] = useState('')
+  const [livePdfId, setLivePdfId] = useState('')
+  const setLiveStrategyId = useCallback((id: string) => { setStrategyId(id); setLivePdfId('') }, [])
+  const [savedPdfs, setPdfs] = useState<SavedPdf[]>([])
+  const [pdfsLoading, setPdfsLoading] = useState(true)
+  const [pdfsError, setPdfsError] = useState<string | null>(null)
+  const refreshPdfs = useCallback(async () => {
+    if (!session) { setPdfs([]); return }
+    try { setPdfs((await api.pdfs()).pdfs); setPdfsError(null) } catch (e) { setPdfsError((e as Error).message) } finally { setPdfsLoading(false) }
+  }, [session])
+  const putPdf = useCallback((p: SavedPdf) => setPdfs(list => (list.some(x => x.id === p.id) ? list.map(x => (x.id === p.id ? p : x)) : [p, ...list])), [])
   const [selected, setSelected] = useState<LiveStock | null>(() => { try { return JSON.parse(localStorage.getItem('q.selected') ?? 'null') } catch { return null } })
   const refreshLive = useCallback(async () => {
     if (!session) { setLive([]); return }
@@ -91,6 +111,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try { setLive((await api.strategies()).strategies); setLiveError(null) } catch (e) { setLiveError((e as Error).message) } finally { setLiveLoading(false) }
   }, [session])
   useEffect(() => { refreshLive() }, [refreshLive])
+  useEffect(() => { refreshPdfs() }, [refreshPdfs])
   useEffect(() => { const u = session?.user; if (u) setSettings(s => ({ ...s, name: (u.user_metadata?.full_name as string) || u.email?.split('@')[0] || s.name, email: u.email ?? s.email })) }, [session])
 
   useEffect(() => {
@@ -114,6 +135,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<Ctx>(() => ({
     liveStrategies, liveLoading, liveError, refreshLive, selected, liveStrategyId, setLiveStrategyId,
+    savedPdfs, pdfsLoading, pdfsError, refreshPdfs, putPdf, livePdfId, setLivePdfId,
     selectLive: s => { setSelected(s); try { localStorage.setItem('q.selected', JSON.stringify(s)) } catch { /* ignore */ } },
     strategies, setStrategies: f => _set(f),
     selectedStock,
@@ -125,7 +147,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     collapsed, setCollapsed, mobileNav, setMobileNav,
     toast,
     reduceMotion: osReduce || !settings.animations,
-  }), [liveStrategies, liveLoading, liveError, refreshLive, selected, liveStrategyId, strategies, selectedStock, selectedStrategy, recent, watchlist, settings, collapsed, mobileNav, toast, osReduce])
+  }), [liveStrategies, liveLoading, liveError, refreshLive, selected, liveStrategyId, setLiveStrategyId, savedPdfs, pdfsLoading, pdfsError, refreshPdfs, putPdf, livePdfId, strategies, selectedStock, selectedStrategy, recent, watchlist, settings, collapsed, mobileNav, toast, osReduce])
   const messages = useMemo<Messages>(() => ({
     toasts, dismissToast: id => setToasts(x => x.filter(i => i.id !== id)),
     notifications, markAllRead: () => setNotifs(n => n.map(x => ({ ...x, unread: false }))),
