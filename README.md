@@ -63,6 +63,8 @@ Open http://localhost:3000/#/upload. API reference: http://127.0.0.1:8000/docs. 
 - NSE/BSE prices come from Yahoo Finance through `yfinance`, with no key. `RELIANCE` on the NSE is `RELIANCE.NS`, on the BSE `RELIANCE.BO`. The data is unofficial,
   can be delayed, is adjusted for splits but not dividends, and Yahoo can rate-limit requests. Common stocks are listed in `backend/services/symbols.py`; other searches ask Yahoo.
 - Run `supabase/migrations/20261226000000_quantora_backend.sql` in the Supabase SQL editor to allow the Momentum and Mean Reversion categories and `.docx`/`.txt` uploads.
+- Run `supabase/migrations/20270101000000_phase1_hardening.sql` to close two helper functions to API callers and tie paper positions to the owner's own strategies.
+- Check that one account cannot reach another's data with `supabase/tests/run_isolation.sh`. It starts a temporary local Postgres and never touches a real project.
 
 ## Deployment (Vercel)
 
@@ -79,6 +81,8 @@ FastAPI backend (`backend/`) at `/api`. Import the repository, leave the build s
 - Supabase > Authentication > URL Configuration: set Site URL to the Vercel address and add it to Redirect URLs.
 - Vercel limits a Python function to 500 MB, so Linux installs `xgboost-cpu`. Test packages are in `backend/requirements-dev.txt`.
 - Vercel limits a request to 4.5 MB, so larger files go from the browser to the user's own Supabase Storage folder first.
+- The backend accepts cross-origin calls only from the production address on Vercel and from localhost in development. Set `CORS_ORIGINS` (comma separated) if the address changes.
+- Security headers, including the Content Security Policy, are in `vercel.json`. A new outside service needs its address added there.
 - The Node API (`server/`) is not deployed, so the "Coming Soon" pages have no data on the live site.
 
 ## Architecture / security
@@ -99,7 +103,8 @@ FastAPI backend (`backend/`) at `/api`. Import the repository, leave the build s
 ## Known limitations
 - Twelve Data fundamentals (`/statistics`) are a *current snapshot*, not point-in-time, so they are used in analysis (flagged) but never in backtests.
 - Indian exchanges (NSE/BSE) and fundamentals depend on your Twelve Data plan. Use `npm run check:integrations` to see what your key can access.
-- Overview, Performance Analytics, Trade History and Reports pages (marked DEMO) still show simulated sample data.
+- The Overview, Screener, Analysis, Paper Trading, Performance Analytics, Trade History and Reports prototypes open only under `npm run dev`. The production build shows a "Coming soon" page in their place.
+- Backtests use daily candles, so intraday strategies and "within the prior N sessions" rules cannot be tested yet.
 - Image-only pages use RapidOCR when installed, then PyMuPDF's Tesseract OCR fallback. OCR depends on the service host having the required OCR packages and language data.
 - The standalone Qwen baseline scored 0.143 micro-F1 on the two demo PDFs. The local pattern parser scored 1.00 on those same two PDFs, but that tiny, familiar smoke set is not evidence of production accuracy. No custom model has been trained; add many independently reviewed PDFs before making accuracy claims or using an 80/20 train/test split.
 - Paper-trading evaluation is user-triggered, and Twelve Data quotes may be delayed by the user's plan.

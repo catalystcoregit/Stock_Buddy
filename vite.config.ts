@@ -7,5 +7,7 @@ export default defineConfig({
   plugins: [react()],
   envPrefix: ['VITE_', 'NEXT_PUBLIC_'],
   server: { port: 3000, proxy: { '/api': { target: 'http://localhost:8787', changeOrigin: true } } },
+  // Libraries change far less often than the app, so browsers keep them cached between releases.
+  build: { rollupOptions: { output: { manualChunks: { react: ['react', 'react-dom', 'react-router-dom'], charts: ['recharts'], motion: ['framer-motion'], supabase: ['@supabase/supabase-js'] } } } },
   test: { include: ['tests/**/*.test.ts'], environment: 'node' },
 } as never)

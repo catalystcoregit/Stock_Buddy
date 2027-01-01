@@ -1,28 +1,41 @@
-import React, { useEffect } from 'react'
+import React, { lazy, Suspense, useEffect, useState } from 'react'
 import ReactDOM from 'react-dom/client'
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
 import './index.css'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { AppProvider } from './context/AppContext'
 import AppShell from './layouts/AppShell'
-import Overview from './pages/Overview'
 import UploadStrategy from './pages/UploadStrategy'
 import MyStrategies from './pages/MyStrategies'
-import StockScreener from './pages/StockScreener'
-import StockAnalysis from './pages/StockAnalysis'
 import Backtesting from './pages/Backtesting'
-import PerformanceAnalytics from './pages/PerformanceAnalytics'
-import TradeHistory from './pages/TradeHistory'
-import Reports from './pages/Reports'
 import Settings from './pages/Settings'
-import PaperTrading from './pages/PaperTrading'
 import { AuthPage, ResetPassword, SetupRequired } from './pages/Auth'
+import { ComingSoon, Help, Privacy, PublicLegal, Terms } from './pages/Info'
+import { ErrorBoundary } from './components/ErrorBoundary'
+
+/** Pages with sample data or without a deployed API. They open in development only; the built site shows "coming soon" and leaves their code out. */
+const soon = (path: string, load: () => Promise<{ default: React.ComponentType }>) => {
+  const Page = lazy(load)
+  return <Route key={path} path={path} element={<Suspense fallback={null}><Page /></Suspense>} />
+}
+const soonRoutes = import.meta.env.DEV ? [
+  soon('overview', () => import('./pages/Overview')), soon('stocks', () => import('./pages/StockScreener')), soon('analysis', () => import('./pages/StockAnalysis')),
+  soon('paper-trading', () => import('./pages/PaperTrading')), soon('analytics', () => import('./pages/PerformanceAnalytics')), soon('trades', () => import('./pages/TradeHistory')), soon('reports', () => import('./pages/Reports')),
+] : ['overview', 'stocks', 'analysis', 'paper-trading', 'analytics', 'trades', 'reports'].map(path => <Route key={path} path={path} element={<ComingSoon />} />)
+
+const useHash = () => {
+  const [hash, setHash] = useState(window.location.hash)
+  useEffect(() => { const h = () => setHash(window.location.hash); window.addEventListener('hashchange', h); return () => window.removeEventListener('hashchange', h) }, [])
+  return hash
+}
 
 function Gate() {
   const a = useAuth()
   const signedOut = a.configured && !a.loading && !a.session
+  const legal = useHash().match(/^#\/(privacy|terms)$/)?.[1] as 'privacy' | 'terms' | undefined
   // signing in always starts on Upload Strategy, whatever page was open before; other hashes belong to Supabase's email links
-  useEffect(() => { if (signedOut && window.location.hash.startsWith('#/')) window.history.replaceState(null, '', '#/upload') }, [signedOut])
+  useEffect(() => { if (signedOut && !legal && window.location.hash.startsWith('#/')) window.history.replaceState(null, '', '#/upload') }, [signedOut, legal])
+  if (legal && !a.session && !a.loading) return <PublicLegal page={legal} />
   if (!a.configured && !a.session) return <SetupRequired />
   if (a.loading) return <div className="flex min-h-screen items-center justify-center text-sm text-mute">Loading…</div>
   if (a.recovery) return <ResetPassword />
@@ -33,17 +46,14 @@ function Gate() {
         <Routes>
           <Route element={<AppShell />}>
             <Route index element={<Navigate to="/upload" replace />} />
-            <Route path="overview" element={<Overview />} />
             <Route path="upload" element={<UploadStrategy />} />
             <Route path="strategies" element={<MyStrategies />} />
-            <Route path="stocks" element={<StockScreener />} />
-            <Route path="analysis" element={<StockAnalysis />} />
             <Route path="backtest" element={<Backtesting />} />
-            <Route path="paper-trading" element={<PaperTrading />} />
-            <Route path="analytics" element={<PerformanceAnalytics />} />
-            <Route path="trades" element={<TradeHistory />} />
-            <Route path="reports" element={<Reports />} />
+            {soonRoutes}
             <Route path="settings" element={<Settings />} />
+            <Route path="help" element={<Help />} />
+            <Route path="privacy" element={<Privacy />} />
+            <Route path="terms" element={<Terms />} />
             <Route path="*" element={<Navigate to="/upload" replace />} />
           </Route>
         </Routes>
@@ -52,4 +62,4 @@ function Gate() {
   )
 }
 
-ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><AuthProvider><Gate /></AuthProvider></React.StrictMode>)
+ReactDOM.createRoot(document.getElementById('root')!).render(<React.StrictMode><ErrorBoundary><AuthProvider><Gate /></AuthProvider></ErrorBoundary></React.StrictMode>)

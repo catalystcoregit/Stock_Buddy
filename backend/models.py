@@ -1,10 +1,11 @@
 """Request models and the pre-defined rule schema shared by the extractor, the API and the backtest engine."""
 from __future__ import annotations
 
+import re
 from datetime import date
-from typing import Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
 
 RuleType = Literal["entry", "exit", "filter", "target", "stop_loss"]
@@ -37,6 +38,14 @@ CompareMetric = Literal[
 ]
 
 
+def clean_text(value: Any) -> Any:
+    """Drops control characters: Postgres refuses NUL, and the rest only serve to disguise text. Markup is kept as plain text; React escapes it."""
+    return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", value) if isinstance(value, str) else value
+
+
+Clean = BeforeValidator(clean_text)
+
+
 class Rule(BaseModel):
     """One rule: `metric(period) operator value` or `metric(period) operator [value x] compare_metric(compare_period)`.
 
@@ -62,11 +71,11 @@ class Rule(BaseModel):
     value_unit: Optional[str] = Field(default=None, max_length=80)
     compare_metric: Optional[CompareMetric] = None
     compare_period: Optional[int] = Field(default=None, ge=1, le=1000)
-    original_text: str = Field(min_length=1, max_length=1500)
+    original_text: Annotated[str, Clean] = Field(min_length=1, max_length=1500)
     source_page: Optional[int] = Field(default=None, ge=1)
     confidence: float = Field(default=0.5, ge=0, le=1)
     ambiguous: bool = False
-    ambiguity_note: Optional[str] = Field(default=None, max_length=1000)
+    ambiguity_note: Annotated[Optional[str], Clean] = Field(default=None, max_length=1000)
     user_acknowledged: bool = False
 
     def option(self, key: str) -> Optional[str]:
@@ -84,8 +93,8 @@ class SaveRules(BaseModel):
 
 class StrategyPatch(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
-    name: Optional[str] = Field(default=None, min_length=1, max_length=160)
-    description: Optional[str] = Field(default=None, max_length=2000)
+    name: Annotated[Optional[str], Clean] = Field(default=None, min_length=1, max_length=160)
+    description: Annotated[Optional[str], Clean] = Field(default=None, max_length=2000)
     category: Optional[Category] = None
 
 

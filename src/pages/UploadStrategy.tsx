@@ -170,7 +170,7 @@ export default function UploadStrategy() {
       const several = r.strategies && r.strategies.length > 1 ? r.strategies : []
       setFound(several); if (several.length) { setSid(several[0].id); setName(several[0].name) }
       setRules(r.rules); setInfo({ model: r.model, warnings: r.warnings }); setPhase('review'); refreshLive()
-      toast({ kind: 'success', title: several.length ? `${several.length} strategies found` : `${r.rules.length} rule(s) extracted`, body: several.length ? 'Each is saved separately. Review and confirm them one by one.' : 'Review them carefully before confirming.' })
+      toast({ kind: 'success', title: several.length ? `${several.length} strategies found` : `${r.rules.length} rule(s) extracted`, body: several.length ? 'Each is saved separately. Review and confirm them one by one.' : 'Review them carefully before confirming.' }, true)
     } catch (e) { fail(e); setPhase('ready') }
   }
   /** Keeps the edits of the strategy on screen and shows another one from the same document. */
@@ -189,7 +189,7 @@ export default function UploadStrategy() {
       const r = await api.saveRules(sid, rules, confirm); setRules(r.rules)
       setFound(x => x.map(s => (s.id === sid ? { ...s, name, rules: r.rules, confirmed: confirm } : s)))
       await refreshLive()
-      if (confirm) { setPhase('saved'); setLiveStrategyId(sid); toast({ kind: 'success', title: 'Strategy confirmed', body: 'It is now in My Strategies and ready to backtest.' }) } else toast({ kind: 'success', title: 'Draft saved' })
+      if (confirm) { setPhase('saved'); setLiveStrategyId(sid); toast({ kind: 'success', title: 'Strategy confirmed', body: `${name.trim()} is now in My Strategies and ready to backtest.` }, true) } else toast({ kind: 'success', title: 'Draft saved' })
     } catch (e) { fail(e) } finally { setSaving(false) }
   }
   const upd = (i: number, p: Partial<ServerRule>) => setRules(x => x.map((r, k) => (k === i ? { ...r, ...p } : r)))

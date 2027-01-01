@@ -1,16 +1,16 @@
 import { ArrowRight, CalendarRange } from 'lucide-react'
 import { Field, Select } from './ui/primitives'
-import { cn, fmtDate, iso } from '../lib/utils'
+import { cn, fmtDate, localIso } from '../lib/utils'
 
 export interface Range { start: string; end: string }
-export const TODAY = new Date(iso(new Date()))
-const yrs = (n: number): Range => ({ start: iso(new Date(TODAY.getFullYear() - n, TODAY.getMonth(), TODAY.getDate())), end: iso(TODAY) })
+const today = () => localIso(new Date())
+const yrs = (n: number): Range => { const d = new Date(); return { start: localIso(new Date(d.getFullYear() - n, d.getMonth(), d.getDate())), end: localIso(d) } }
 
 export const presets: { label: string; range: () => Range }[] = [
   { label: '2022–2023', range: () => ({ start: '2022-01-01', end: '2023-12-31' }) },
   { label: '2023–2024', range: () => ({ start: '2023-01-01', end: '2024-12-31' }) },
   { label: '2024–2025', range: () => ({ start: '2024-01-01', end: '2025-12-31' }) },
-  { label: '2025–2026', range: () => ({ start: '2025-01-01', end: iso(TODAY) }) },
+  { label: '2025–2026', range: () => ({ start: '2025-01-01', end: today() }) },
   { label: 'Last 1 Year', range: () => yrs(1) },
   { label: 'Last 2 Years', range: () => yrs(2) },
   { label: 'Last 5 Years', range: () => yrs(5) },
@@ -19,7 +19,7 @@ export const matchPreset = (r: Range) => presets.find(p => { const x = p.range()
 
 export function DateRangeSelector({ value, onChange, compact }: { value: Range; onChange: (r: Range) => void; compact?: boolean }) {
   const current = matchPreset(value)
-  const invalid = value.start > value.end
+  const invalid = !value.start || !value.end || value.start >= value.end
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-1.5">
@@ -30,9 +30,9 @@ export function DateRangeSelector({ value, onChange, compact }: { value: Range; 
       </div>
       <div className={cn('grid gap-3', compact ? 'sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2' : 'sm:grid-cols-2')}>
         <Field label="Start date"><input type="date" className="input num" value={value.start} max={value.end} onChange={e => onChange({ ...value, start: e.target.value })} /></Field>
-        <Field label="End date"><input type="date" className="input num" value={value.end} min={value.start} max={iso(TODAY)} onChange={e => onChange({ ...value, end: e.target.value })} /></Field>
+        <Field label="End date"><input type="date" className="input num" value={value.end} min={value.start} max={today()} onChange={e => onChange({ ...value, end: e.target.value })} /></Field>
       </div>
-      {invalid && <p className="text-xs text-down">Start date must be before the end date.</p>}
+      {invalid && <p className="text-xs text-down">{value.start && value.end ? 'Start date must be before the end date.' : 'Enter both dates.'}</p>}
     </div>
   )
 }

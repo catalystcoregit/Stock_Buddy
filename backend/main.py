@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import uuid
 from datetime import date, timedelta
@@ -16,7 +17,7 @@ from starlette.exceptions import HTTPException
 
 from config import ApiError, get_settings
 from database import Repository, SqliteRepository, SupabaseRepository, safe_name, verify_user
-from models import BacktestRequest, Category, Rule, SaveRules, StrategyPatch
+from models import BacktestRequest, Category, Rule, SaveRules, StrategyPatch, clean_text
 from services.backtest_engine import Params, build_signals, run_backtest, to_bars
 from services.documents import MAX_BYTES, MIME, parse_document, tagged_pages, validation_report
 from services.groq_extractor import Strategy, extract_strategies
@@ -57,10 +58,13 @@ def _validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
 @app.middleware("http")
 async def _catch_all(request: Request, call_next: Any) -> Any:
     try:  # inside the CORS layer, so the browser can read the error
-        return await call_next(request)
+        response = await call_next(request)
     except Exception:
         log.exception("Unhandled error on %s %s", request.method, request.url.path)
-        return _error(500, "INTERNAL", "Something went wrong on the server. The details are in the server window.")
+        response = _error(500, "INTERNAL", "Something went wrong on the server. Please try again.")
+    response.headers["Cache-Control"] = "no-store"  # answers hold one user's data
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 app.add_middleware(CORSMiddleware, allow_origins=list(get_settings().cors_origins), allow_methods=["*"], allow_headers=["Authorization", "Content-Type"])
@@ -70,6 +74,8 @@ app.add_middleware(CORSMiddleware, allow_origins=list(get_settings().cors_origin
 def get_repo(authorization: Annotated[Optional[str], Header()] = None) -> Repository:
     settings = get_settings()
     if not settings.use_supabase:
+        if os.environ.get("VERCEL"):  # local storage has no accounts, so it must never serve the public site
+            raise ApiError(503, "NOT_CONFIGURED", "The site is not set up correctly. Please try again later.")
         return SqliteRepository(settings.data_dir)
     scheme, _, token = (authorization or "").partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
@@ -171,6 +177,7 @@ def validate_file(repo: Repo, file: Annotated[Optional[UploadFile], File()] = No
 def upload_strategy(repo: Repo, name: Annotated[str, Form(max_length=160)], file: Annotated[Optional[UploadFile], File()] = None,
                     storage_path: Annotated[Optional[str], Form(max_length=300)] = None,
                     category: Annotated[Category, Form()] = "Hybrid", description: Annotated[str, Form(max_length=2000)] = "") -> dict[str, Any]:
+    name, description = clean_text(name), clean_text(description)
     if not name.strip():
         raise ApiError(400, "VALIDATION", "Give the strategy a name.")
     filename, data = _incoming(repo, file, storage_path)

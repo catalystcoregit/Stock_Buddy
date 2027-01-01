@@ -19,7 +19,7 @@ const toneCls: Record<Tone, string> = {
 }
 export function Badge({ tone = 'neutral', children, dot, className }: { tone?: Tone; children: ReactNode; dot?: boolean; className?: string }) {
   return (
-    <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap rounded border px-2 py-0.5 text-[11px] font-medium', toneCls[tone], className)}>
+    <span className={cn('on-tint inline-flex items-center gap-1.5 whitespace-nowrap rounded border px-2 py-0.5 text-[11px] font-medium', toneCls[tone], className)}>
       {dot && <span className="h-1.5 w-1.5 rounded-full bg-current" />}{children}
     </span>
   )
@@ -186,7 +186,7 @@ export function EmptyState({ icon, title, body, action }: { icon?: ReactNode; ti
     </div>
   )
 }
-export function ErrorState({ title = 'Something went wrong', body = 'This is a demo error state. Nothing was lost.', onRetry }: { title?: string; body?: string; onRetry?: () => void }) {
+export function ErrorState({ title = 'Something went wrong', body = 'Please try again in a moment.', onRetry }: { title?: string; body?: string; onRetry?: () => void }) {
   return (
     <div className="flex flex-col items-center rounded-xl border border-down/25 bg-down/5 px-6 py-12 text-center">
       <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-lg bg-down/15 text-down"><AlertTriangle size={22} /></div>
@@ -251,8 +251,8 @@ export function Pagination({ page, pages, onChange, total, pageSize }: { page: n
       <span>Showing <b className="num font-medium text-ink">{from}</b> to <b className="num font-medium text-ink">{to}</b> of <b className="num font-medium text-ink">{total}</b></span>
       <div className="flex items-center gap-1">
         <button className="btn-ghost !px-2 !py-1" disabled={page <= 1} onClick={() => onChange(page - 1)} aria-label="Previous page"><ChevronLeft size={14} /></button>
-        {Array.from({ length: pages }).slice(0, 7).map((_, i) => (
-          <button key={i} onClick={() => onChange(i + 1)} className={cn('num h-7 min-w-7 rounded-md px-2 text-xs font-medium', page === i + 1 ? 'border border-brand/30 bg-brand/10 text-brand' : 'hover:bg-elev')}>{i + 1}</button>
+        {Array.from({ length: Math.min(7, pages) }, (_, i) => Math.max(0, Math.min(page - 4, pages - 7)) + i).map(i => (
+          <button key={i} aria-current={page === i + 1 ? 'page' : undefined} onClick={() => onChange(i + 1)} className={cn('num h-7 min-w-7 rounded-md px-2 text-xs font-medium', page === i + 1 ? 'border border-brand/30 bg-brand/10 text-brand' : 'hover:bg-elev')}>{i + 1}</button>
         ))}
         <button className="btn-ghost !px-2 !py-1" disabled={page >= pages} onClick={() => onChange(page + 1)} aria-label="Next page"><ChevronRight size={14} /></button>
       </div>

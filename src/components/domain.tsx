@@ -1,48 +1,10 @@
 import { useMemo } from 'react'
-import { motion } from 'framer-motion'
-import { ArrowDown, ArrowUp, Check, ChevronRight, Star, Target, ShieldAlert, Timer } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, ChevronRight, Target, ShieldAlert, Timer } from 'lucide-react'
 import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis } from 'recharts'
-import { priceSeries, type Stock, type Trade } from '../data/mock'
-import { Badge, ChartTooltip, Delta, outcomeTone } from './ui/primitives'
+import type { Trade } from '../data/mock'
+import { Badge, ChartTooltip, outcomeTone } from './ui/primitives'
 import { Drawer } from './ui/overlays'
-import { cn, fmtDate, inr, pct, rng, hash, signed, tone } from '../lib/utils'
-
-export function Sparkline({ symbol, up, w = 96, h = 32 }: { symbol: string; up: boolean; w?: number; h?: number }) {
-  const pts = useMemo(() => priceSeries(symbol, 40).map(p => p.price), [symbol])
-  const min = Math.min(...pts), max = Math.max(...pts)
-  const d = pts.map((p, i) => `${i ? 'L' : 'M'}${(i / (pts.length - 1)) * w},${h - ((p - min) / (max - min || 1)) * (h - 4) - 2}`).join(' ')
-  return <svg width={w} height={h} aria-hidden><path d={d} fill="none" stroke={up ? 'rgb(var(--up))' : 'rgb(var(--down))'} strokeWidth={1.5} strokeLinejoin="round" /></svg>
-}
-
-export function StockCard({ stock, selected, watched, onSelect, onWatch, delay = 0 }: { stock: Stock; selected?: boolean; watched?: boolean; onSelect: () => void; onWatch?: () => void; delay?: number }) {
-  return (
-    <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay, duration: 0.3 }} className={cn('surface relative p-4 transition', selected ? 'border-brand' : 'hover:border-brand/40')}>
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2"><span className="num rounded bg-elev px-1.5 py-0.5 text-[11px] font-semibold text-brand">{stock.exchange}:{stock.symbol}</span></div>
-          <h4 className="mt-1.5 truncate text-[15px] font-semibold">{stock.name}</h4>
-          <p className="truncate text-xs text-mute">{stock.sector}</p>
-        </div>
-        {onWatch && <button onClick={onWatch} aria-label="Toggle watchlist" className={cn('rounded-md p-1.5 transition hover:bg-elev', watched ? 'text-warn' : 'text-mute')}><Star size={16} fill={watched ? 'currentColor' : 'none'} /></button>}
-      </div>
-      <div className="mt-4 flex items-end justify-between">
-        <div>
-          <div className="num text-xl font-semibold">{inr(stock.price, 2)}</div>
-          <Delta v={stock.change} />
-        </div>
-        <Sparkline symbol={stock.symbol} up={stock.change >= 0} />
-      </div>
-      <div className="mt-3 flex items-center justify-between border-t border-line pt-3 text-xs text-mute">
-        <span>Mkt cap <b className="num text-ink">₹{(stock.mcap / 1e5).toFixed(2)} L Cr</b></span>
-        <button className={cn('inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-semibold transition', selected ? 'bg-accent text-onaccent' : 'bg-elev text-ink hover:bg-accent hover:text-onaccent')} onClick={onSelect}>
-          {selected ? <><Check size={12} />Selected</> : 'Select'}
-        </button>
-      </div>
-      <div className="absolute right-3 top-3 hidden"><span /></div>
-      <span className="mt-2 block eyebrow !text-[9px]">Simulated demo price</span>
-    </motion.div>
-  )
-}
+import { cn, fmtDate, inr, pct, signed, tone } from '../lib/utils'
 
 export const outcomeIcon = (o: string) => o === 'Target Hit' ? <Target size={12} /> : o === 'Stop Loss' ? <ShieldAlert size={12} /> : <Timer size={12} />
 
@@ -50,7 +12,7 @@ const shortDate = (d: string) => new Date(d).toLocaleDateString('en-IN', { day: 
 /** A cell with a bar behind the figure, sized against the largest move, so big winners and losers stand out. */
 function MagnitudeCell({ value, max, children }: { value: number; max: number; children: string }) {
   return (
-    <td className={cn('td num relative text-right font-medium', tone(value))}>
+    <td className={cn('td num on-tint relative text-right font-medium', tone(value))}>
       <span aria-hidden className={cn('absolute inset-y-1.5 right-1 rounded-sm border-r-2', value >= 0 ? 'border-up bg-gradient-to-l from-up/25 to-up/5' : 'border-down bg-gradient-to-l from-down/25 to-down/5')} style={{ width: `calc((100% - 8px) * ${max ? Math.min(1, Math.abs(value) / max) : 0})` }} />
       <span className="relative">{children}</span>
     </td>
@@ -99,14 +61,7 @@ export function TradeDrawer({ trade, onClose }: { trade: Trade | null; onClose: 
   const path = useMemo(() => {
     if (!trade) return []
     if (trade.pricePath) return trade.pricePath.map(p => ({ day: new Date(p.date).toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }), price: p.close }))
-    const r = rng(hash(trade.id + trade.entryDate))
-    const n = Math.max(trade.holdDays, 3)
-    let p = trade.entry
-    return Array.from({ length: n + 1 }, (_, i) => {
-      const t = i / n
-      p = i === n ? trade.exit : trade.entry + (trade.exit - trade.entry) * t + (r() - 0.5) * (trade.entry * 0.012) * (1 - t * 0.5)
-      return { day: `D${i}`, price: +p.toFixed(2) }
-    })
+    return [{ day: fmtDate(trade.entryDate), price: trade.entry }, { day: fmtDate(trade.exitDate), price: trade.exit }]
   }, [trade])
   return (
     <Drawer open={!!trade} onClose={onClose} width="sm:max-w-[420px]" title={trade ? `Trade ${trade.id}` : ''}
@@ -149,7 +104,6 @@ export function TradeDrawer({ trade, onClose }: { trade: Trade | null; onClose: 
               ))}
             </ol>
           </div>
-          {!trade.pricePath && <p className="well p-3 text-xs text-mute">Demo only: this trade was generated by a placeholder simulator, not a real backtest.</p>}
         </div>
       )}
     </Drawer>

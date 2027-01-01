@@ -72,14 +72,14 @@ export default function Backtesting() {
   const locked = { target: saved?.targetPct != null, stop: saved?.stopLossPct != null, hold: saved?.maxHoldingDays != null, conflict: saved?.conflictResolution != null }
   const anyLocked = Object.values(locked).some(Boolean)
 
-  const valid = range.start < range.end && target > 0 && stop > 0 && stop < 100 && capital > 0 && sizing > 0 && sizing <= 100
+  const valid = !!range.start && range.start < range.end && target > 0 && stop > 0 && stop < 100 && capital > 0 && sizing > 0 && sizing <= 100
   const run = async () => {
     if (!selected || !sid) return
     if (!valid) { toast({ kind: 'error', title: 'Check your inputs', body: 'Dates, capital, position size, target and stop-loss must be valid.' }); return }
     setRunning(true); setError(null)
     try {
       const r = await api.backtest({ strategyId: sid, symbol: selected.symbol, exchange: selected.exchange, start: range.start, end: range.end, initialCapital: capital, positionPct: sizing, targetPct: target, stopPct: stop, maxHoldDays: Math.max(0, Math.round(maxHold)), commissionPct: commission, slippagePct: slippage, ambiguousBar })
-      setResult(r); setPage(1); toast({ kind: 'success', title: 'Backtest complete', body: `${r.metrics.totalTrades} trade(s)${r.jobId ? ' · saved to your history' : ''}` })
+      setResult(r); setPage(1); toast({ kind: 'success', title: 'Backtest complete', body: `${r.strategy.name} on ${r.stock.exchange}:${r.stock.symbol} · ${r.metrics.totalTrades} trade(s)${r.jobId ? ' · saved to your history' : ''}` }, true)
     } catch (e) { setError(e instanceof ApiError ? e.message : 'Backtest failed.') } finally { setRunning(false) }
   }
   const strategyName = result?.strategy.name ?? 'Strategy'
@@ -137,13 +137,13 @@ export default function Backtesting() {
         </div>
       </Card>
 
-      {running ? (<><div className="grid grid-cols-2 gap-4 md:grid-cols-4">{Array.from({ length: 4 }).map((_, i) => <CardSkeleton key={i} rows={1} />)}</div><Card><ChartSkeleton h={300} /></Card></>) : !c ? (error ? <div role="alert" className="rounded-md border border-down/30 bg-down/10 p-4 text-[13px] text-down">{error}</div> : <EmptyState icon={<Crosshair size={24} />} title="No backtest yet" body={loading ? "Loading your confirmed strategies…" : confirmed.length ? "Pick a stock and period, then run the backtest." : "Confirm a strategy first (Upload Strategy), then come back."} />) : !m || !ml || trades.length === 0 ? <div className="space-y-3"><EmptyState title="No trades were triggered" body="Nothing is estimated: with these rules and this period, no entry signal occurred. Try a longer period." />{result!.warnings.map(w => <div key={w} className="rounded-md border border-warn/25 bg-warn/[0.07] p-3 text-xs text-warn">{w}</div>)}</div> : (
+      {error && !running && <div role="alert" className="rounded-md border border-down/30 bg-down/10 p-4 text-[13px] text-down">{error}{result && ' The result below is from your previous run.'}</div>}
+      {running ? (<><div className="grid grid-cols-2 gap-4 md:grid-cols-4">{Array.from({ length: 4 }).map((_, i) => <CardSkeleton key={i} rows={1} />)}</div><Card><ChartSkeleton h={300} /></Card></>) : !c ? (error ? null : <EmptyState icon={<Crosshair size={24} />} title="No backtest yet" body={loading ? "Loading your confirmed strategies…" : confirmed.length ? "Pick a stock and period, then run the backtest." : "Confirm a strategy first (Upload Strategy), then come back."} />) : !m || !ml || trades.length === 0 ? <div className="space-y-3"><EmptyState title="No trades were triggered" body="Nothing is estimated: with these rules and this period, no entry signal occurred. Try a longer period." />{result!.warnings.map(w => <div key={w} className="rounded-md border border-warn/25 bg-warn/[0.07] p-3 text-xs text-warn">{w}</div>)}</div> : (
         <>
           <div className="flex flex-wrap items-end justify-between gap-3 pt-2">
             <div className="min-w-0"><div className="eyebrow mb-2">Result</div><h2 className="text-lg font-semibold">{c.strategyName} <span className="text-mute">on</span> <span className="num text-brand">{c.exchange}:{c.symbol}</span></h2></div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-mute"><PeriodChip range={{ start: c.start, end: c.end }} /><span>Capital <span className="num text-ink">{inr(c.capital)}</span></span><span>Target <span className="num text-up">{c.target}%</span></span><span>Stop <span className="num text-down">{c.stop}%</span></span></div>
           </div>
-          {error && <div role="alert" className="rounded-md border border-down/30 bg-down/10 p-3 text-[13px] text-down">{error}</div>}
           <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
             <MetricCard hero label="Win rate" numeric={m.winRate} format={n => n.toFixed(1) + '%'} tone={m.winRate >= 50 ? 'up' : 'down'} icon={<Percent size={15} />} sub={<><span className="num">{m.winningTrades}</span> of <span className="num">{m.totalTrades}</span> trades won</>} />
             <MetricCard hero label="Net P&L" value={(m.netPnl >= 0 ? '+' : '−') + compactInr(Math.abs(m.netPnl))} tone={m.netPnl >= 0 ? 'up' : 'down'} icon={<Wallet size={15} />} sub={<><span className="num">{pct(m.returnPct, 2, true)}</span> on capital</>} />

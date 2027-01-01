@@ -16,8 +16,10 @@ export const signed = (n: number) => (n > 0 ? '+' : n < 0 ? '−' : '') + inr(Ma
 export const tone = (n: number) => (n > 0 ? 'text-up' : n < 0 ? 'text-down' : 'text-mute')
 
 export const fmtDate = (d: string | Date) =>
-  new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+  Number.isNaN(new Date(d).getTime()) ? 'n/a' : new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
 export const iso = (d: Date) => d.toISOString().slice(0, 10)
+/** The calendar date where the user is. `iso` gives the UTC date, which in India is still yesterday until 05:30. */
+export const localIso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 export const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 864e5)
 
 // Deterministic PRNG so demo data is stable between renders
