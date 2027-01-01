@@ -6,6 +6,7 @@ from conftest import frame, random_walk, rule
 from services.backtest_engine import Params, build_signals, run_backtest, to_bars
 from services.indicators import compute
 from services.ml_model import score_trades
+from services.rules import normalize_all
 
 BASE = dict(start="2024-01-01", end="2024-12-31", initial_capital=100_000, position_pct=50, target_pct=10, stop_pct=5, max_hold=None, commission_pct=0, slippage_pct=0)
 P = lambda **kw: Params(**{**BASE, **kw})  # noqa: E731
@@ -198,3 +199,17 @@ def test_sessions_earlier_finds_an_inside_bar_breakout():
               rule(metric="low", operator=">", compare_metric="low", value_unit="lag=1;ago=2")]
     assert build_signals(df, inside).entry.tolist() == [False, False, True, False]
     assert build_signals(df, [rule(operator=">", value=0, value_unit="lag=-1")]).entry.tolist() == [True] * 4  # never reads the future
+
+
+def test_stochastic_d_uses_the_lookback_of_k_even_in_rules_saved_with_its_smoothing():
+    """A document writes "%D (3-day)". Read as a 3-day lookback, %K crossing %D below 20 never happened."""
+    from main import _rules
+    df = random_walk(900, seed=5)
+    k, d = compute(df, "stoch_k", 14), compute(df, "stoch_d", 14)
+    expected = ((k > d) & (k.shift() <= d.shift()) & (k < 20) & d.notna() & k.shift().notna() & d.shift().notna()).to_numpy()
+    saved = [rule(metric="stoch_k", period=14, operator=">", compare_metric="stoch_d", compare_period=3, value_unit="cross=1"), rule(metric="stoch_k", period=14, operator="<", value=20)]
+    rules = _rules({"extracted_rules": [r.model_dump() for r in saved]})
+    assert expected.any() and build_signals(df, rules).entry.tolist() == expected.tolist()
+    assert normalize_all(saved)[0].compare_period == 14
+    flipped = rule(metric="stoch_d", period=3, operator="<", compare_metric="stoch_k", compare_period=14)
+    assert normalize_all([flipped])[0].period == 14
